@@ -1,0 +1,303 @@
+#include "cRZMessage2COMDirector.h"
+#include "cIGZCOM.h"
+#include "cIGZFrameWork.h"
+#include "cIGZMessageServer2.h"
+#include "Logger.h"
+#include "SC4VersionDetection.h"
+#include "Patcher.h"
+#include "cGZPersistResourceKey.h"
+#include "cISC4AutomataManager.h"
+#include "GZCLSIDDefs.h"
+#include <optional>
+#include <unordered_map>
+#include <vector>
+#include "cISC4Automaton.h"
+#include "cISC4Occupant.h"
+#include "cISCPropertyHolder.h"
+#include "cISCProperty.h"
+#include "cIGZVariant.h"
+#include "SC4Vector.h"
+#include "cIGZMessage2Standard.h"
+#include "cIGZPersistResourceManager.h"
+#include "PersistResourceKeyFilterByTypeAndGroup.h"
+#include "cISC4App.h"
+#include "PropertyUtil.h"
+
+// The RESERVED macro provides names for reserved or unknown struct fields
+#define _CONCATNAM(x,y) x ## y
+#define _EXPANDNAM(x,y) _CONCATNAM(x,y)
+#define RESERVED _EXPANDNAM(reserved,__LINE__)
+
+#define PLUGIN_VERSION_STR "0.1.0"
+
+namespace
+{
+	constexpr uint32_t betterTrainsDllDirectorID = 0x93C829EC;
+	constexpr uint32_t kSC4MessagePostCityInit = 0x26D31EC1;
+	constexpr uint32_t exemplarTid = 0x6534284a;
+	constexpr uint32_t automataGid = 0x096E6739;
+
+	constexpr uint32_t ogCommuteTrainCar = 0x4201;
+	constexpr uint32_t ogFreightTrainCar = 0x4203;
+	constexpr uint32_t ogElTrainCar = 0x422d;
+	constexpr uint32_t ogMonorailCar = 0x422f;
+
+	struct RearPatchData {
+		const uint32_t ogTrainCar;
+		const uint32_t ogRearCarriage;
+		std::optional<bool> enabled = std::nullopt;
+	};
+
+	RearPatchData freight  = { ogFreightTrainCar, 0x0000421a };
+	RearPatchData commute  = { ogCommuteTrainCar, 0x7efce0ef };
+	RearPatchData elTrain  = { ogElTrainCar,      0x9e6621f9 };
+	RearPatchData monorail = { ogMonorailCar,     0xd82d34a1 };
+
+	struct EnginePatchData {
+		cGZPersistResourceKey engineModel;
+		std::vector<cGZPersistResourceKey> desiredCarModels = {};
+		std::vector<cGZPersistResourceKey> desiredRearCarriageModel = {};  // at most 1
+	};
+
+	namespace PropId {
+		constexpr uint32_t modelResourceKey = 0x09C80416;
+		constexpr uint32_t desiredCars = 0xEC365920;
+		constexpr uint32_t desiredRearCarriage = 0xEC365922;
+	}
+
+	std::unordered_map<uint32_t, EnginePatchData> enginePatches = {};  // TODO frequent lookups need to be fast
+
+	class cSC4TrainCar : public cISC4Automaton {};
+
+	class cSC4Train  // inherits directly cSC4TrainCar -> cSC4Vehicle -> cSC4TrafficAutomaton -> cSC4Automaton (above that multiple inheritence: cISC4Automaton & cSC4Occupant)
+	{
+		public:
+			void* vtable;
+			uint8_t RESERVED[0x84 - 0x4];
+			uint32_t unknown_0x84;
+			uint8_t RESERVED[0x90 - 0x88];
+			uint8_t unknown_0x90;
+			uint8_t RESERVED[0x11c - 0x91];
+			cGZPersistResourceKey modelResourceKey;
+			uint32_t modelInstance;  // same as modelResourceKey.instance
+			uint8_t RESERVED[0x1c4 - 0x12c];
+			uint32_t trainEngineOG;
+			uint8_t RESERVED[0x2c8 - 0x1c8];
+			int32_t desiredNumCars;
+			uint32_t trainCarOG;
+			SC4Vector<cSC4TrainCar*> trainCars;
+			cS3DVector3 point;
+			// rest unknown
+	};
+	static_assert(offsetof(cSC4Train, unknown_0x84) == 0x84);
+	static_assert(offsetof(cSC4Train, unknown_0x90) == 0x90);
+	static_assert(offsetof(cSC4Train, trainEngineOG) == 0x1c4);
+	static_assert(offsetof(cSC4Train, desiredNumCars) == 0x2c8);
+	static_assert(offsetof(cSC4Train, point) == 0x2dc);
+
+	bool readModelIds(const cGZPersistResourceKey &tgi, cISCPropertyHolder &propHolder, const uint32_t propId, std::vector<cGZPersistResourceKey> &buffer) {
+		if (propHolder.HasProperty(propId)) {
+			const auto variant = propHolder.GetProperty(propId)->GetPropertyValue();
+			if (variant->GetType() == cIGZVariant::Type::Uint32Array) {
+				const uint32_t reps = variant->GetCount();
+				if (reps >= 3) {
+					uint32_t* values = variant->RefUint32();
+					for (int i = 2; i < reps; i++) {
+						auto tgi = cGZPersistResourceKey(values[0], values[1], values[i]);
+						buffer.push_back(tgi);
+					}
+					return true;
+				}
+			}
+			Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Malformed property 0x%08X in exemplar T:0x%08X G:0x%08X I:0x%08X.", propId, tgi.type, tgi.group, tgi.instance);
+		}
+		return false;
+	}
+
+	cISC4Automaton* adjustNextTrainCar(cSC4Train &train, cISC4AutomataManager &trafficAutomataManager, uint32_t ogTrainCar) {
+		int carIdx = train.trainCars.size();
+		auto it = enginePatches.find(train.modelResourceKey.instance);
+		auto* enginePatch = (it != enginePatches.end()) ? &it->second : nullptr;
+
+		auto modelKey = cGZPersistResourceKey();
+		if (enginePatch) {
+			// switch to non-random model key
+			if (carIdx != train.desiredNumCars - 1) {
+				int modulus = enginePatch->desiredCarModels.size();
+				if (modulus > 0) {
+					modelKey = enginePatch->desiredCarModels[carIdx % modulus];
+				}
+			} else {
+				if (!enginePatch->desiredRearCarriageModel.empty()) {
+					modelKey = enginePatch->desiredRearCarriageModel.front();
+				}
+			}
+		}
+
+		if (carIdx == train.desiredNumCars - 1) {
+			RearPatchData* rearPatch = nullptr;
+			switch (ogTrainCar) {
+				case ogCommuteTrainCar: rearPatch = &commute; break;
+				case ogFreightTrainCar: rearPatch = &freight; break;
+				case ogElTrainCar:      rearPatch = &elTrain; break;
+				case ogMonorailCar:     rearPatch = &monorail; break;
+			}
+			if (rearPatch) {
+				if (!rearPatch->enabled.has_value()) {
+					// enable rear carriage only if an exemplar for OG exists and cache the result
+					auto exemplarData = trafficAutomataManager.ChooseRandomExemplar(rearPatch->ogRearCarriage, cISC4AutomataManager::PopulateLayer::None, -1, -1);
+					rearPatch->enabled.emplace(exemplarData != nullptr);
+				}
+				ogTrainCar = rearPatch->enabled.value() ? rearPatch->ogRearCarriage : rearPatch->ogTrainCar;
+			}
+		}
+
+		auto automaton = trafficAutomataManager.CreateAutomaton(
+				ogTrainCar, train.point, train.unknown_0x84, modelKey, nullptr, train.unknown_0x90, nullptr);
+		return automaton;
+	}
+
+	constexpr uint32_t AddCarAtEnd_Inject = 0x55a966;
+	constexpr uint32_t AddCarAtEnd_Return = 0x55a9be;
+
+	void NAKED_FUN AddCarAtEnd_Hook(void) {
+		__asm {
+			push ecx;  // store
+			push edx;  // store
+			push ebp;  // ogTrainCar
+			push eax;  // cSC4TrafficAutomataManager*
+			push esi;  // cSC4Train*
+			call adjustNextTrainCar;  // (cdecl)
+			add esp, 0xc;
+			pop edx;  // restore
+			pop ecx;  // restore
+			push AddCarAtEnd_Return;
+			ret;  // eax: automaton*
+		}
+	}
+
+	void InstallPatches() {
+		Patcher::InstallHook(AddCarAtEnd_Inject, AddCarAtEnd_Hook);
+	}
+}
+
+class BetterTrainsDllDirector final : public cRZMessage2COMDirector
+{
+public:
+	BetterTrainsDllDirector() {
+		Logger& logger = Logger::GetInstance();
+		logger.WriteLogFileHeader("Better Trains DLL " PLUGIN_VERSION_STR);
+		logger.Flush();
+	}
+
+	uint32_t GetDirectorID() const {
+		return betterTrainsDllDirectorID;
+	}
+
+private:
+	void collectEnginePatchData(const cGZPersistResourceKey &tgi, cISCPropertyHolder &propHolder, std::unordered_map<uint32_t, EnginePatchData> &enginePatches) {
+		std::vector<cGZPersistResourceKey> engineModelKey = {}, desiredCars = {}, desiredRearCarriage = {};
+		// TODO also check occupant groups?
+		readModelIds(tgi, propHolder, PropId::modelResourceKey, engineModelKey);
+		if (engineModelKey.empty() || engineModelKey.front().instance == 0) {
+			return;
+		}
+		readModelIds(tgi, propHolder, PropId::desiredCars, desiredCars);
+		readModelIds(tgi, propHolder, PropId::desiredRearCarriage, desiredRearCarriage);
+		bool patchEnabled = !desiredCars.empty() || !desiredRearCarriage.empty();
+		if (patchEnabled) {
+			auto patch = EnginePatchData {
+				.engineModel = engineModelKey.front(),
+				.desiredCarModels = desiredCars,
+				.desiredRearCarriageModel = desiredRearCarriage,
+			};
+			enginePatches.emplace(patch.engineModel.instance, patch);
+		}
+	}
+
+	bool initialized = false;
+
+	void initialize() {
+		if (initialized) {
+			return;
+		}
+		cIGZPersistResourceManagerPtr pResMan;
+		cISC4AppPtr pApp;
+		if (!pResMan || !pApp) {
+			return;
+		}
+
+		// parse all the train engine automata exemplars to collect custom properties
+		cIGZPersistResourceKeyList* pResourceList = nullptr;
+		PersistResourceKeyFilterByTypeAndGroup* filter = new PersistResourceKeyFilterByTypeAndGroup(exemplarTid, automataGid);
+		pResMan->GetAvailableResourceList(&pResourceList, filter);  // GetAvailableResourceList automatically adds a reference to the list
+
+		enginePatches.clear();
+		PropertyUtil::EnumKeysWith(*pResourceList, [this, &pResMan](const auto& tgi) {
+			cISCResExemplar* exemplar = nullptr;
+			// GetResource automatically adds a reference to the exemplar
+			if (!pResMan->GetResource(tgi, GZIID_cISCResExemplar, reinterpret_cast<void**>(&exemplar), 0, nullptr) || !exemplar) {
+				Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Failed to load exemplar T:0x%08X G:0x%08X I:0x%08X, so it is skipped.", tgi.type, tgi.group, tgi.instance);
+				return;
+			}
+			auto propHolder = exemplar->AsISCPropertyHolder();
+			this->collectEnginePatchData(tgi, *propHolder, enginePatches);
+			exemplar->Release();
+		});
+
+		pResourceList->Release();
+		initialized = true;
+		Logger& logger = Logger::GetInstance();
+		logger.WriteLineFormatted(LogLevel::Info, "Loaded %d train engine patches.", enginePatches.size());
+		logger.Flush();
+	}
+
+public:
+	bool DoMessage(cIGZMessage2* pMsg) {
+		cIGZMessage2Standard* pStandardMessage = static_cast<cIGZMessage2Standard*>(pMsg);
+		auto msgType = pStandardMessage->GetType();
+		switch (msgType) {
+			case kSC4MessagePostCityInit:
+				initialize();
+				break;
+		}
+		return true;
+	}
+
+	bool PostAppInit() {
+		cIGZMessageServer2Ptr pMsgServ;
+		if (!pMsgServ) {
+			Logger::GetInstance().WriteLine(LogLevel::Error, "Failed to subscribe to the required notifications.");
+			return false;
+		}
+		std::vector<uint32_t> requiredNotifications = {kSC4MessagePostCityInit};
+		for (auto messageID : requiredNotifications) {
+			if (!pMsgServ->AddNotification(this, messageID)) {
+				Logger::GetInstance().WriteLine(LogLevel::Error, "Failed to subscribe to the required notifications.");
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool OnStart(cIGZCOM* pCOM) {
+		const uint16_t gameVersion = SC4VersionDetection::GetGameVersion();
+		if (gameVersion == 641) {
+			InstallPatches();
+			cIGZFrameWork* const pFramework = RZGetFrameWork();
+			if (pFramework->GetState() < cIGZFrameWork::kStatePreAppInit) {
+				pFramework->AddHook(this);
+			} else {
+				PreAppInit();
+			}
+		} else {
+			Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Requires game version 641, found game version %d.", gameVersion);
+		}
+		return true;
+	}
+};
+
+cRZCOMDllDirector* RZGetCOMDllDirector() {
+	static BetterTrainsDllDirector sDirector;
+	return &sDirector;
+}
