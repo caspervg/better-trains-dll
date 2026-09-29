@@ -23,6 +23,7 @@
 #include "cISC4App.h"
 #include "PropertyUtil.h"
 #include <random>
+#include <bit>
 
 // The RESERVED macro provides names for reserved or unknown struct fields
 #define _CONCATNAM(x,y) x ## y
@@ -60,10 +61,11 @@ namespace
 	};
 
 	struct EnginePatchData {
-		cGZPersistResourceKey engineModel;
-		std::vector<cGZPersistResourceKey> desiredCarModels = {};
-		TrainCarSequenceOrder trainCarSequenceOrder;
-		std::vector<cGZPersistResourceKey> desiredRearCarriageModel = {};
+		const cGZPersistResourceKey engineModel;
+		const std::vector<cGZPersistResourceKey> desiredCarModels = {};
+		const TrainCarSequenceOrder trainCarSequenceOrder;
+		const std::vector<cGZPersistResourceKey> desiredRearCarriageModel = {};
+		const uint32_t validNumCarsMask;
 	};
 
 	namespace PropId {
@@ -71,6 +73,7 @@ namespace
 		constexpr uint32_t desiredCars = 0xEC365920;
 		constexpr uint32_t trainCarSequenceOrder = 0xEC365921;
 		constexpr uint32_t desiredRearCarriage = 0xEC365922;
+		constexpr uint32_t validNumCarsMask = 0xEC365923;
 	}
 
 	std::unordered_map<uint32_t, EnginePatchData> enginePatches = {};  // TODO frequent lookups need to be fast
@@ -145,6 +148,38 @@ namespace
 		return std::uniform_int_distribution<int>{min, max}(rng); // inclusive
 	}
 
+	constexpr uint32_t defaultNumCarsMask = 0;
+	// The mask bits encode which num counts are allowed.
+	//   Bit 0: num=0 allowed
+	//   ...
+	//   Bit 31: num=31 (or larger) allowed
+	// If num is not allowed, this decreases num to the next allowed value.
+	// Otherwise, increases to the smallest allowed value.
+	constexpr int32_t adjustedNumCars(int32_t num, const uint32_t mask) {
+		if (mask == 0) {
+			return num;  // invalid mask, so leave num unchanged
+		} else if (num > 31) {
+			if ((mask & (1u << 31)) != 0) {
+				return num;
+			}
+			num = 31;
+		} else if (num < 0) {
+			num = 0;
+		}
+		uint32_t numBit = 1u << num;
+		if ((mask & numBit) != 0) {
+			return num;
+		}
+		// find the highest allowed bit below num
+		uint32_t lowerBits = mask & (numBit - 1);
+		if (lowerBits != 0) {
+			return std::bit_width(lowerBits) - 1;
+		} else {
+			// no allowed bit below num: choose the lowest allowed bit.
+			return std::countr_zero(mask);
+		}
+	}
+
 	cISC4Automaton* adjustNextTrainCar(cSC4Train &train, cISC4AutomataManager &trafficAutomataManager, uint32_t ogTrainCar) {
 		int carIdx = train.trainCars.size();
 		auto it = enginePatches.find(train.modelResourceKey.instance);
@@ -152,6 +187,14 @@ namespace
 
 		auto modelKey = cGZPersistResourceKey();
 		if (enginePatch) {
+			if (carIdx == 0 && enginePatch->validNumCarsMask != defaultNumCarsMask) {
+				// tweak the length of the train
+				auto newNumCars = adjustedNumCars(train.desiredNumCars, enginePatch->validNumCarsMask);
+				if (newNumCars != train.desiredNumCars) {
+					train.desiredNumCars = newNumCars;
+				}
+			}
+
 			// switch to non-random model key
 			if (carIdx != train.desiredNumCars - 1) {
 				int len = enginePatch->desiredCarModels.size();
@@ -245,14 +288,17 @@ private:
 		readModelIds(tgi, propHolder, PropId::desiredRearCarriage, desiredRearCarriage);
 		auto trainCarSequenceOrder = TrainCarSequenceOrder::Repeat;
 		readSequenceOrder(tgi, propHolder, PropId::trainCarSequenceOrder, trainCarSequenceOrder);
+		uint32_t validNumCarsMask = defaultNumCarsMask;
+		propHolder.GetProperty(PropId::validNumCarsMask, validNumCarsMask);
 
-		bool patchEnabled = !desiredCars.empty() || !desiredRearCarriage.empty();
+		bool patchEnabled = !desiredCars.empty() || !desiredRearCarriage.empty() || validNumCarsMask != defaultNumCarsMask;
 		if (patchEnabled) {
 			auto patch = EnginePatchData {
 				.engineModel = engineModelKey.front(),
 				.desiredCarModels = desiredCars,
 				.trainCarSequenceOrder = trainCarSequenceOrder,
 				.desiredRearCarriageModel = desiredRearCarriage,
+				.validNumCarsMask = validNumCarsMask,
 			};
 			enginePatches.emplace(patch.engineModel.instance, patch);
 		}
