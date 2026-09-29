@@ -22,6 +22,7 @@
 #include "PersistResourceKeyFilterByTypeAndGroup.h"
 #include "cISC4App.h"
 #include "PropertyUtil.h"
+#include <random>
 
 // The RESERVED macro provides names for reserved or unknown struct fields
 #define _CONCATNAM(x,y) x ## y
@@ -53,15 +54,22 @@ namespace
 	RearPatchData elTrain  = { ogElTrainCar,      0x9e6621f9 };
 	RearPatchData monorail = { ogMonorailCar,     0xd82d34a1 };
 
+	enum class TrainCarSequenceOrder : uint8_t {
+		Repeat = 0,
+		Random = 1,
+	};
+
 	struct EnginePatchData {
 		cGZPersistResourceKey engineModel;
 		std::vector<cGZPersistResourceKey> desiredCarModels = {};
-		std::vector<cGZPersistResourceKey> desiredRearCarriageModel = {};  // at most 1
+		TrainCarSequenceOrder trainCarSequenceOrder;
+		std::vector<cGZPersistResourceKey> desiredRearCarriageModel = {};
 	};
 
 	namespace PropId {
 		constexpr uint32_t modelResourceKey = 0x09C80416;
 		constexpr uint32_t desiredCars = 0xEC365920;
+		constexpr uint32_t trainCarSequenceOrder = 0xEC365921;
 		constexpr uint32_t desiredRearCarriage = 0xEC365922;
 	}
 
@@ -114,6 +122,29 @@ namespace
 		return false;
 	}
 
+	bool readSequenceOrder(const cGZPersistResourceKey &tgi, cISCPropertyHolder &propHolder, const uint32_t propId, TrainCarSequenceOrder &buffer) {
+		if (propHolder.HasProperty(propId)) {
+			auto variant = propHolder.GetProperty(propId)->GetPropertyValue();
+			uint8_t value = 0;
+			if (variant->GetValUint8(value)) {
+				switch (value) {
+					case static_cast<uint8_t>(TrainCarSequenceOrder::Repeat):
+					case static_cast<uint8_t>(TrainCarSequenceOrder::Random):
+						buffer = static_cast<TrainCarSequenceOrder>(value);
+						return true;
+					default: break;
+				}
+			}
+			Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Malformed property 0x%08X in exemplar T:0x%08X G:0x%08X I:0x%08X.", propId, tgi.type, tgi.group, tgi.instance);
+		}
+		return false;
+	}
+
+	int randomInt(int min, int max) {
+		thread_local std::mt19937 rng{std::random_device{}()};
+		return std::uniform_int_distribution<int>{min, max}(rng); // inclusive
+	}
+
 	cISC4Automaton* adjustNextTrainCar(cSC4Train &train, cISC4AutomataManager &trafficAutomataManager, uint32_t ogTrainCar) {
 		int carIdx = train.trainCars.size();
 		auto it = enginePatches.find(train.modelResourceKey.instance);
@@ -123,13 +154,21 @@ namespace
 		if (enginePatch) {
 			// switch to non-random model key
 			if (carIdx != train.desiredNumCars - 1) {
-				int modulus = enginePatch->desiredCarModels.size();
-				if (modulus > 0) {
-					modelKey = enginePatch->desiredCarModels[carIdx % modulus];
+				int len = enginePatch->desiredCarModels.size();
+				if (len > 0) {
+					switch (enginePatch->trainCarSequenceOrder) {
+						case TrainCarSequenceOrder::Repeat:
+							modelKey = enginePatch->desiredCarModels[carIdx % len];
+							break;
+						case TrainCarSequenceOrder::Random:
+							modelKey = enginePatch->desiredCarModels[len == 1 ? 0 : randomInt(0, len - 1)];
+							break;
+					}
 				}
 			} else {
-				if (!enginePatch->desiredRearCarriageModel.empty()) {
-					modelKey = enginePatch->desiredRearCarriageModel.front();
+				int len = enginePatch->desiredRearCarriageModel.size();
+				if (len > 0) {
+					modelKey = enginePatch->desiredRearCarriageModel[len == 1 ? 0 : randomInt(0, len - 1)];
 				}
 			}
 		}
@@ -204,11 +243,15 @@ private:
 		}
 		readModelIds(tgi, propHolder, PropId::desiredCars, desiredCars);
 		readModelIds(tgi, propHolder, PropId::desiredRearCarriage, desiredRearCarriage);
+		auto trainCarSequenceOrder = TrainCarSequenceOrder::Repeat;
+		readSequenceOrder(tgi, propHolder, PropId::trainCarSequenceOrder, trainCarSequenceOrder);
+
 		bool patchEnabled = !desiredCars.empty() || !desiredRearCarriage.empty();
 		if (patchEnabled) {
 			auto patch = EnginePatchData {
 				.engineModel = engineModelKey.front(),
 				.desiredCarModels = desiredCars,
+				.trainCarSequenceOrder = trainCarSequenceOrder,
 				.desiredRearCarriageModel = desiredRearCarriage,
 			};
 			enginePatches.emplace(patch.engineModel.instance, patch);
