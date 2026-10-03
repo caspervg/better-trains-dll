@@ -3,6 +3,7 @@
 #include "cIGZFrameWork.h"
 #include "cIGZMessageServer2.h"
 #include "Logger.h"
+#include "LogDirectoryManager.h"
 #include "SC4VersionDetection.h"
 #include "Patcher.h"
 #include "cGZPersistResourceKey.h"
@@ -24,6 +25,7 @@
 #include "PropertyUtil.h"
 #include <random>
 #include <bit>
+#include "FileSystem.h"
 
 // The RESERVED macro provides names for reserved or unknown struct fields
 #define _CONCATNAM(x,y) x ## y
@@ -266,11 +268,7 @@ namespace
 class BetterTrainsDllDirector final : public cRZMessage2COMDirector
 {
 public:
-	BetterTrainsDllDirector() {
-		Logger& logger = Logger::GetInstance();
-		logger.WriteLogFileHeader("Better Trains DLL " PLUGIN_VERSION_STR);
-		logger.Flush();
-	}
+	BetterTrainsDllDirector() {}
 
 	uint32_t GetDirectorID() const {
 		return betterTrainsDllDirectorID;
@@ -370,6 +368,13 @@ public:
 	}
 
 	bool OnStart(cIGZCOM* pCOM) {
+		// auto logDirManager = LogDirectoryManager();
+		// logDirManager.Init();  // TODO currently fails if called in OnStart
+		Logger& logger = Logger::GetInstance();
+		logger.Init(FileSystem::GetDllLogFilePath());  // logger.Init(logDirManager.GetLogFilePath("memo.better-trains.log"));
+		logger.WriteLogFileHeader("Better Trains DLL " PLUGIN_VERSION_STR);
+		logger.Flush();
+
 		const uint16_t gameVersion = SC4VersionDetection::GetGameVersion();
 		if (gameVersion == 641) {
 			InstallPatches();
@@ -380,7 +385,7 @@ public:
 				PreAppInit();
 			}
 		} else {
-			Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Requires game version 641, found game version %d.", gameVersion);
+			logger.WriteLineFormatted(LogLevel::Error, "Requires game version 641, found game version %d.", gameVersion);
 		}
 		return true;
 	}
