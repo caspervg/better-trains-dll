@@ -25,7 +25,7 @@
 #include "PropertyUtil.h"
 #include <random>
 #include <bit>
-#include "FileSystem.h"
+#include <iostream>
 
 // The RESERVED macro provides names for reserved or unknown struct fields
 #define _CONCATNAM(x,y) x ## y
@@ -368,10 +368,13 @@ public:
 	}
 
 	bool OnStart(cIGZCOM* pCOM) {
-		// auto logDirManager = LogDirectoryManager();
-		// logDirManager.Init();  // TODO currently fails if called in OnStart
+		auto logDirManager = LogDirectoryManager();
+		if (!logDirManager.Init()) {
+			std::cerr << "[Better Trains DLL] Failed to initialize logging (this should not happen)." << std::endl;
+			return true;
+		}
 		Logger& logger = Logger::GetInstance();
-		logger.Init(FileSystem::GetDllLogFilePath());  // logger.Init(logDirManager.GetLogFilePath("memo.better-trains.log"));
+		logger.Init(logDirManager.GetLogFilePath("memo.better-trains.log"));
 		logger.WriteLogFileHeader("Better Trains DLL " PLUGIN_VERSION_STR);
 		logger.Flush();
 
