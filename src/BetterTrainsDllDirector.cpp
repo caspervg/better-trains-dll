@@ -32,7 +32,7 @@
 #define _EXPANDNAM(x,y) _CONCATNAM(x,y)
 #define RESERVED _EXPANDNAM(reserved,__LINE__)
 
-#define PLUGIN_VERSION_STR "0.1.0"
+#define PLUGIN_VERSION_STR "0.1.1"
 
 namespace
 {
@@ -198,22 +198,20 @@ namespace
 			}
 
 			// switch to non-random model key
-			if (carIdx != train.desiredNumCars - 1) {
-				int len = enginePatch->desiredCarModels.size();
-				if (len > 0) {
+			int choiceCount = 0;
+			if (carIdx == train.desiredNumCars - 1 && (choiceCount = enginePatch->desiredRearCarriageModel.size()) > 0) {
+				modelKey = enginePatch->desiredRearCarriageModel[choiceCount == 1 ? 0 : randomInt(0, choiceCount - 1)];
+			} else {
+				choiceCount = enginePatch->desiredCarModels.size();
+				if (choiceCount > 0) {
 					switch (enginePatch->trainCarSequenceOrder) {
 						case TrainCarSequenceOrder::Repeat:
-							modelKey = enginePatch->desiredCarModels[carIdx % len];
+							modelKey = enginePatch->desiredCarModels[carIdx % choiceCount];
 							break;
 						case TrainCarSequenceOrder::Random:
-							modelKey = enginePatch->desiredCarModels[len == 1 ? 0 : randomInt(0, len - 1)];
+							modelKey = enginePatch->desiredCarModels[choiceCount == 1 ? 0 : randomInt(0, choiceCount - 1)];
 							break;
 					}
-				}
-			} else {
-				int len = enginePatch->desiredRearCarriageModel.size();
-				if (len > 0) {
-					modelKey = enginePatch->desiredRearCarriageModel[len == 1 ? 0 : randomInt(0, len - 1)];
 				}
 			}
 		}
@@ -278,6 +276,7 @@ private:
 	void collectEnginePatchData(const cGZPersistResourceKey &tgi, cISCPropertyHolder &propHolder, std::unordered_map<uint32_t, EnginePatchData> &enginePatches) {
 		std::vector<cGZPersistResourceKey> engineModelKey = {}, desiredCars = {}, desiredRearCarriage = {};
 		// TODO also check occupant groups?
+		// TODO in particular filter out non-existent model keys
 		readModelIds(tgi, propHolder, PropId::modelResourceKey, engineModelKey);
 		if (engineModelKey.empty() || engineModelKey.front().instance == 0) {
 			return;
