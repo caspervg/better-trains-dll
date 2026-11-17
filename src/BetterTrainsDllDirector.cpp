@@ -26,6 +26,7 @@
 #include <random>
 #include <bit>
 #include <iostream>
+#include "PersistResourceKeyHash.h"
 
 // The RESERVED macro provides names for reserved or unknown struct fields
 #define _CONCATNAM(x,y) x ## y
@@ -78,7 +79,7 @@ namespace
 		constexpr uint32_t validNumCarsMask = 0xEC365923;
 	}
 
-	std::unordered_map<uint32_t, EnginePatchData> enginePatches = {};  // TODO frequent lookups need to be fast
+	std::unordered_map<const cGZPersistResourceKey, EnginePatchData> enginePatches = {};  // TODO frequent lookups need to be fast
 
 	class cSC4TrainCar : public cISC4Automaton {};
 
@@ -184,7 +185,7 @@ namespace
 
 	cISC4Automaton* adjustNextTrainCar(cSC4Train &train, cISC4AutomataManager &trafficAutomataManager, uint32_t ogTrainCar) {
 		int carIdx = train.trainCars.size();
-		auto it = enginePatches.find(train.modelResourceKey.instance);
+		auto it = enginePatches.find(train.modelResourceKey);
 		auto* enginePatch = (it != enginePatches.end()) ? &it->second : nullptr;
 
 		auto modelKey = cGZPersistResourceKey();
@@ -253,8 +254,7 @@ namespace
 			add esp, 0xc;
 			pop edx;  // restore
 			pop ecx;  // restore
-			push AddCarAtEnd_Return;
-			ret;  // eax: automaton*
+			jmp AddCarAtEnd_Return;  // eax: automaton*
 		}
 	}
 
@@ -273,7 +273,7 @@ public:
 	}
 
 private:
-	void collectEnginePatchData(const cGZPersistResourceKey &tgi, cISCPropertyHolder &propHolder, std::unordered_map<uint32_t, EnginePatchData> &enginePatches) {
+	void collectEnginePatchData(const cGZPersistResourceKey &tgi, cISCPropertyHolder &propHolder, std::unordered_map<const cGZPersistResourceKey, EnginePatchData> &enginePatches) {
 		std::vector<cGZPersistResourceKey> engineModelKey = {}, desiredCars = {}, desiredRearCarriage = {};
 		// TODO also check occupant groups?
 		// TODO in particular filter out non-existent model keys
@@ -297,7 +297,7 @@ private:
 				.desiredRearCarriageModel = desiredRearCarriage,
 				.validNumCarsMask = validNumCarsMask,
 			};
-			enginePatches.emplace(patch.engineModel.instance, patch);
+			enginePatches.emplace(patch.engineModel, patch);
 		}
 	}
 
