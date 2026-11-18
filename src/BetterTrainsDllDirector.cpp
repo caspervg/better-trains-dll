@@ -53,10 +53,10 @@ namespace
 		std::optional<bool> enabled = std::nullopt;
 	};
 
-	RearPatchData freight  = { ogFreightTrainCar, 0x0000421a };
-	RearPatchData commute  = { ogCommuteTrainCar, 0x7efce0ef };
-	RearPatchData elTrain  = { ogElTrainCar,      0x9e6621f9 };
-	RearPatchData monorail = { ogMonorailCar,     0xd82d34a1 };
+	RearPatchData freight  = { .ogTrainCar = ogFreightTrainCar, .ogRearCarriage = 0x0000421a };
+	RearPatchData commute  = { .ogTrainCar = ogCommuteTrainCar, .ogRearCarriage = 0x7efce0ef };
+	RearPatchData elTrain  = { .ogTrainCar = ogElTrainCar,      .ogRearCarriage = 0x9e6621f9 };
+	RearPatchData monorail = { .ogTrainCar = ogMonorailCar,     .ogRearCarriage = 0xd82d34a1 };
 
 	enum class TrainCarSequenceOrder : uint8_t {
 		Repeat = 0,
@@ -109,26 +109,29 @@ namespace
 	static_assert(offsetof(cSC4Train, desiredNumCars) == 0x2c8);
 	static_assert(offsetof(cSC4Train, point) == 0x2dc);
 
-	bool readModelIds(const cGZPersistResourceKey &tgi, cISCPropertyHolder &propHolder, const uint32_t propId, std::vector<cGZPersistResourceKey> &buffer) {
-		if (propHolder.HasProperty(propId)) {
+	bool readModelIds(const cGZPersistResourceKey &exTgi, cISCPropertyHolder &propHolder, const uint32_t propId, std::vector<cGZPersistResourceKey> &buffer) {
+		cIGZPersistResourceManagerPtr pResMan;
+		if (pResMan && propHolder.HasProperty(propId)) {
 			const auto variant = propHolder.GetProperty(propId)->GetPropertyValue();
 			if (variant->GetType() == cIGZVariant::Type::Uint32Array) {
 				const uint32_t reps = variant->GetCount();
 				if (reps >= 3) {
 					uint32_t* values = variant->RefUint32();
 					for (int i = 2; i < reps; i++) {
-						auto tgi = cGZPersistResourceKey(values[0], values[1], values[i]);
-						buffer.push_back(tgi);
+						auto modelKey = cGZPersistResourceKey(values[0], values[1], values[i]);
+						if (pResMan->TestForKey(modelKey)) {
+							buffer.push_back(modelKey);
+						}
 					}
 					return true;
 				}
 			}
-			Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Malformed property 0x%08X in exemplar T:0x%08X G:0x%08X I:0x%08X.", propId, tgi.type, tgi.group, tgi.instance);
+			Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Malformed property 0x%08X in exemplar T:0x%08X G:0x%08X I:0x%08X.", propId, exTgi.type, exTgi.group, exTgi.instance);
 		}
 		return false;
 	}
 
-	bool readSequenceOrder(const cGZPersistResourceKey &tgi, cISCPropertyHolder &propHolder, const uint32_t propId, TrainCarSequenceOrder &buffer) {
+	bool readSequenceOrder(const cGZPersistResourceKey &exTgi, cISCPropertyHolder &propHolder, const uint32_t propId, TrainCarSequenceOrder &buffer) {
 		if (propHolder.HasProperty(propId)) {
 			auto variant = propHolder.GetProperty(propId)->GetPropertyValue();
 			uint8_t value = 0;
@@ -141,7 +144,7 @@ namespace
 					default: break;
 				}
 			}
-			Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Malformed property 0x%08X in exemplar T:0x%08X G:0x%08X I:0x%08X.", propId, tgi.type, tgi.group, tgi.instance);
+			Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Malformed property 0x%08X in exemplar T:0x%08X G:0x%08X I:0x%08X.", propId, exTgi.type, exTgi.group, exTgi.instance);
 		}
 		return false;
 	}
@@ -273,18 +276,17 @@ public:
 	}
 
 private:
-	void collectEnginePatchData(const cGZPersistResourceKey &tgi, cISCPropertyHolder &propHolder, std::unordered_map<const cGZPersistResourceKey, EnginePatchData> &enginePatches) {
+	void collectEnginePatchData(const cGZPersistResourceKey &exTgi, cISCPropertyHolder &propHolder, std::unordered_map<const cGZPersistResourceKey, EnginePatchData> &enginePatches) {
 		std::vector<cGZPersistResourceKey> engineModelKey = {}, desiredCars = {}, desiredRearCarriage = {};
 		// TODO also check occupant groups?
-		// TODO in particular filter out non-existent model keys
-		readModelIds(tgi, propHolder, PropId::modelResourceKey, engineModelKey);
+		readModelIds(exTgi, propHolder, PropId::modelResourceKey, engineModelKey);
 		if (engineModelKey.empty() || engineModelKey.front().instance == 0) {
 			return;
 		}
-		readModelIds(tgi, propHolder, PropId::desiredCars, desiredCars);
-		readModelIds(tgi, propHolder, PropId::desiredRearCarriage, desiredRearCarriage);
+		readModelIds(exTgi, propHolder, PropId::desiredCars, desiredCars);
+		readModelIds(exTgi, propHolder, PropId::desiredRearCarriage, desiredRearCarriage);
 		auto trainCarSequenceOrder = TrainCarSequenceOrder::Repeat;
-		readSequenceOrder(tgi, propHolder, PropId::trainCarSequenceOrder, trainCarSequenceOrder);
+		readSequenceOrder(exTgi, propHolder, PropId::trainCarSequenceOrder, trainCarSequenceOrder);
 		uint32_t validNumCarsMask = defaultNumCarsMask;
 		propHolder.GetProperty(PropId::validNumCarsMask, validNumCarsMask);
 
@@ -319,15 +321,15 @@ private:
 		pResMan->GetAvailableResourceList(&pResourceList, filter);  // GetAvailableResourceList automatically adds a reference to the list
 
 		enginePatches.clear();
-		PropertyUtil::EnumKeysWith(*pResourceList, [this, &pResMan](const auto& tgi) {
+		PropertyUtil::EnumKeysWith(*pResourceList, [this, &pResMan](const auto& exTgi) {
 			cISCResExemplar* exemplar = nullptr;
 			// GetResource automatically adds a reference to the exemplar
-			if (!pResMan->GetResource(tgi, GZIID_cISCResExemplar, reinterpret_cast<void**>(&exemplar), 0, nullptr) || !exemplar) {
-				Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Failed to load exemplar T:0x%08X G:0x%08X I:0x%08X, so it is skipped.", tgi.type, tgi.group, tgi.instance);
+			if (!pResMan->GetResource(exTgi, GZIID_cISCResExemplar, reinterpret_cast<void**>(&exemplar), 0, nullptr) || !exemplar) {
+				Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Failed to load exemplar T:0x%08X G:0x%08X I:0x%08X, so it is skipped.", exTgi.type, exTgi.group, exTgi.instance);
 				return;
 			}
 			auto propHolder = exemplar->AsISCPropertyHolder();
-			this->collectEnginePatchData(tgi, *propHolder, enginePatches);
+			this->collectEnginePatchData(exTgi, *propHolder, enginePatches);
 			exemplar->Release();
 		});
 
