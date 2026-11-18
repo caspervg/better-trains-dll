@@ -61,6 +61,8 @@ namespace
 	enum class TrainCarSequenceOrder : uint8_t {
 		Repeat = 0,
 		Random = 1,
+		RepeatLast = 2,  // fill the remaining train using the last car in the sequence
+		RandomFromSecond = 3,  // e.g. pantograph or tender as 1st car, rest random
 	};
 
 	struct EnginePatchData {
@@ -139,6 +141,8 @@ namespace
 				switch (value) {
 					case static_cast<uint8_t>(TrainCarSequenceOrder::Repeat):
 					case static_cast<uint8_t>(TrainCarSequenceOrder::Random):
+					case static_cast<uint8_t>(TrainCarSequenceOrder::RepeatLast):
+					case static_cast<uint8_t>(TrainCarSequenceOrder::RandomFromSecond):
 						buffer = static_cast<TrainCarSequenceOrder>(value);
 						return true;
 					default: break;
@@ -214,6 +218,12 @@ namespace
 							break;
 						case TrainCarSequenceOrder::Random:
 							modelKey = enginePatch->desiredCarModels[choiceCount == 1 ? 0 : randomInt(0, choiceCount - 1)];
+							break;
+						case TrainCarSequenceOrder::RepeatLast:
+							modelKey = enginePatch->desiredCarModels[carIdx < choiceCount ? carIdx : choiceCount - 1];
+							break;
+						case TrainCarSequenceOrder::RandomFromSecond:
+							modelKey = enginePatch->desiredCarModels[carIdx == 0 || choiceCount == 1 ? 0 : randomInt(1, choiceCount - 1)];
 							break;
 					}
 				}
