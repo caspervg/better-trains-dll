@@ -111,7 +111,7 @@ namespace
 	static_assert(offsetof(cSC4Train, desiredNumCars) == 0x2c8);
 	static_assert(offsetof(cSC4Train, point) == 0x2dc);
 
-	bool readModelIds(const cGZPersistResourceKey &exTgi, cISCPropertyHolder &propHolder, const uint32_t propId, std::vector<cGZPersistResourceKey> &buffer) {
+	bool readModelIds(const cGZPersistResourceKey &exTgi, cISCPropertyHolder &propHolder, const uint32_t propId, std::vector<cGZPersistResourceKey> &buffer, uint32_t &unusable) {
 		cIGZPersistResourceManagerPtr pResMan;
 		if (pResMan && propHolder.HasProperty(propId)) {
 			const auto variant = propHolder.GetProperty(propId)->GetPropertyValue();
@@ -123,6 +123,11 @@ namespace
 						auto modelKey = cGZPersistResourceKey(values[0], values[1], values[i]);
 						if (pResMan->TestForKey(modelKey)) {
 							buffer.push_back(modelKey);
+						} else {
+							auto idx = i - 2;
+							if (idx <= 31) {
+								unusable |= (1u << idx);
+							}
 						}
 					}
 					return true;
@@ -133,7 +138,7 @@ namespace
 		return false;
 	}
 
-	bool readSequenceOrder(const cGZPersistResourceKey &exTgi, cISCPropertyHolder &propHolder, const uint32_t propId, TrainCarSequenceOrder &buffer) {
+	bool readSequenceOrder(const cGZPersistResourceKey &exTgi, cISCPropertyHolder &propHolder, const uint32_t propId, TrainCarSequenceOrder &buffer, const uint32_t unusableCars) {
 		if (propHolder.HasProperty(propId)) {
 			auto variant = propHolder.GetProperty(propId)->GetPropertyValue();
 			uint8_t value = 0;
@@ -142,8 +147,14 @@ namespace
 					case static_cast<uint8_t>(TrainCarSequenceOrder::Repeat):
 					case static_cast<uint8_t>(TrainCarSequenceOrder::Random):
 					case static_cast<uint8_t>(TrainCarSequenceOrder::RepeatLast):
-					case static_cast<uint8_t>(TrainCarSequenceOrder::RandomFromSecond):
 						buffer = static_cast<TrainCarSequenceOrder>(value);
+						return true;
+					case static_cast<uint8_t>(TrainCarSequenceOrder::RandomFromSecond):
+						if ((unusableCars & 0x1) != 0) {
+							buffer = TrainCarSequenceOrder::Random;  // first car is not installed
+						} else {
+							buffer = static_cast<TrainCarSequenceOrder>(value);
+						}
 						return true;
 					default: break;
 				}
@@ -289,14 +300,16 @@ private:
 	void collectEnginePatchData(const cGZPersistResourceKey &exTgi, cISCPropertyHolder &propHolder, std::unordered_map<const cGZPersistResourceKey, EnginePatchData> &enginePatches) {
 		std::vector<cGZPersistResourceKey> engineModelKey = {}, desiredCars = {}, desiredRearCarriage = {};
 		// TODO also check occupant groups?
-		readModelIds(exTgi, propHolder, PropId::modelResourceKey, engineModelKey);
+		uint32_t ignored;
+		readModelIds(exTgi, propHolder, PropId::modelResourceKey, engineModelKey, ignored);
 		if (engineModelKey.empty() || engineModelKey.front().instance == 0) {
 			return;
 		}
-		readModelIds(exTgi, propHolder, PropId::desiredCars, desiredCars);
-		readModelIds(exTgi, propHolder, PropId::desiredRearCarriage, desiredRearCarriage);
+		uint32_t unusableCars = 0;
+		readModelIds(exTgi, propHolder, PropId::desiredCars, desiredCars, unusableCars);
+		readModelIds(exTgi, propHolder, PropId::desiredRearCarriage, desiredRearCarriage, ignored);
 		auto trainCarSequenceOrder = TrainCarSequenceOrder::Repeat;
-		readSequenceOrder(exTgi, propHolder, PropId::trainCarSequenceOrder, trainCarSequenceOrder);
+		readSequenceOrder(exTgi, propHolder, PropId::trainCarSequenceOrder, trainCarSequenceOrder, unusableCars);
 		uint32_t validNumCarsMask = defaultNumCarsMask;
 		propHolder.GetProperty(PropId::validNumCarsMask, validNumCarsMask);
 
