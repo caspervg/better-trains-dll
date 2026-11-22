@@ -111,6 +111,12 @@ namespace
 	static_assert(offsetof(cSC4Train, desiredNumCars) == 0x2c8);
 	static_assert(offsetof(cSC4Train, point) == 0x2dc);
 
+	struct UdiClicked {
+		uint32_t automataOccupantGroup;
+		cGZPersistResourceKey modelResourceKey;
+	};
+	UdiClicked sUdiClicked{0, cGZPersistResourceKey()};
+
 	bool readModelIds(const cGZPersistResourceKey &exTgi, cISCPropertyHolder &propHolder, const uint32_t propId, std::vector<cGZPersistResourceKey> &buffer, uint32_t &unusable) {
 		cIGZPersistResourceManagerPtr pResMan;
 		if (pResMan && propHolder.HasProperty(propId)) {
@@ -266,7 +272,6 @@ namespace
 
 	constexpr uint32_t AddCarAtEnd_Inject = 0x55a966;
 	constexpr uint32_t AddCarAtEnd_Return = 0x55a9be;
-
 	void NAKED_FUN AddCarAtEnd_Hook(void) {
 		__asm {
 			push ecx;  // store
@@ -282,8 +287,93 @@ namespace
 		}
 	}
 
+	// keeps track of modelResourceKey when a patched train UDI button was clicked
+	void storeUdiClicked(cISC4AutomataManager::tExemplarData &exemplarData) {
+		// Logger::GetInstance().WriteLineFormatted(LogLevel::Info, "UDI button clicked: OG:0x%08X, T:0x%08X G:0x%08X I:0x%08X", exemplarData.finalOccupantGroup, exemplarData.modelResourceKey.type, exemplarData.modelResourceKey.group, exemplarData.modelResourceKey.instance);
+		// Logger::GetInstance().Flush();
+		if (enginePatches.contains(exemplarData.modelResourceKey)) {
+			sUdiClicked = {
+				.automataOccupantGroup = exemplarData.finalOccupantGroup,
+				.modelResourceKey = exemplarData.modelResourceKey,
+			};
+		} else {
+			sUdiClicked = {0, cGZPersistResourceKey()};
+		}
+	}
+
+	constexpr uint32_t InvokeCatalogItemCommand_Inject = 0x7ea091;
+	constexpr uint32_t InvokeCatalogItemCommand_Return = 0x7ea098;
+	void NAKED_FUN InvokeCatalogItemCommand_Hook(void) {
+		__asm {
+			push ecx;  // store
+			push edx;  // store
+			push esi;  // exemplarData
+			call storeUdiClicked;
+			add esp, 0x4;
+			pop edx;  // restore
+			pop ecx;  // restore
+			mov eax, dword ptr [esi + 0x68];
+			mov dword ptr [esp + 0x38], eax;  // finalAutomataGroupId
+			jmp InvokeCatalogItemCommand_Return;
+		}
+	}
+
+	// If a UDI button for a patched train was clicked, then (to keep this simple)
+	// this skips the branch that tries to reuse an existing occupant from the map,
+	// but instead directly spawns a new train.
+	// TODO A more correct patch would not skip this branch, but would reuse
+	// any train occupants with matching model.
+	constexpr uint32_t InitiateSituationByAutomataGroup_Inject = 0x52abb1;
+	constexpr uint32_t InitiateSituationByAutomataGroup_Continue = 0x52abb6;
+	constexpr uint32_t InitiateSituationByAutomataGroup_SkipReuse = 0x52ac84;
+	void NAKED_FUN InitiateSituationByAutomataGroup_Hook(void) {
+		__asm {
+			mov ecx, dword ptr [sUdiClicked + 0x0];
+			cmp ecx, 0;
+			jne skipReuse;
+			lea edx, [esp + 0x14];
+			push edx;
+			jmp InitiateSituationByAutomataGroup_Continue;
+skipReuse:
+			jmp InitiateSituationByAutomataGroup_SkipReuse;
+		}
+	}
+
+	// When a UDI button for a patched train was clicked, this forces the creation of a matching automata model, instead of a random one.
+	void handleUdiClicked(uint32_t occupantGroup, cGZPersistResourceKey &modelResourceKey) {
+		if (sUdiClicked.automataOccupantGroup != 0 && occupantGroup == sUdiClicked.automataOccupantGroup) {
+			// Logger::GetInstance().WriteLineFormatted(LogLevel::Info, "Handling UDI button click for model key T:0x%08X G:0x%08X I:0x%08X", sUdiClicked.modelResourceKey.type, sUdiClicked.modelResourceKey.group, sUdiClicked.modelResourceKey.instance);
+			// Logger::GetInstance().Flush();
+			modelResourceKey = sUdiClicked.modelResourceKey;
+		} else {
+			modelResourceKey = cGZPersistResourceKey();  // i.e. TGI=0-0-0, vanilla behavior of chosing a random model
+		}
+		sUdiClicked = {0, cGZPersistResourceKey()};  // event has been consumed
+	}
+
+	constexpr uint32_t CreateAutomatonForPlayerDrive_Inject = 0x52941c;
+	constexpr uint32_t CreateAutomatonForPlayerDrive_Return = 0x529428;
+	void NAKED_FUN CreateAutomatonForPlayerDrive_Hook(void) {
+		__asm {
+			lea eax, [esp + 0x4c];
+			push ecx;  // store
+			push edx;  // store
+			push eax;  // modelResourceKey
+			push ebx;  // occupantGroup
+			call handleUdiClicked;
+			add esp, 0x8;
+			pop edx;  // restore
+			pop ecx;  // restore
+			lea eax, [esp + 0x4c];
+			jmp CreateAutomatonForPlayerDrive_Return;
+		}
+	}
+
 	void InstallPatches() {
 		Patcher::InstallHook(AddCarAtEnd_Inject, AddCarAtEnd_Hook);
+		Patcher::InstallHook(InvokeCatalogItemCommand_Inject, InvokeCatalogItemCommand_Hook);
+		Patcher::InstallHook(InitiateSituationByAutomataGroup_Inject, InitiateSituationByAutomataGroup_Hook);
+		Patcher::InstallHook(CreateAutomatonForPlayerDrive_Inject, CreateAutomatonForPlayerDrive_Hook);
 	}
 }
 
@@ -339,6 +429,7 @@ private:
 		}
 
 		// parse all the train engine automata exemplars to collect custom properties
+		// TODO consider using city->GetVehicleManager()->GetExemplarData()[]->resExemplar to get the correct exemplars instead of scanning over all exemplars
 		cIGZPersistResourceKeyList* pResourceList = nullptr;
 		PersistResourceKeyFilterByTypeAndGroup* filter = new PersistResourceKeyFilterByTypeAndGroup(exemplarTid, automataGid);
 		pResMan->GetAvailableResourceList(&pResourceList, filter);  // GetAvailableResourceList automatically adds a reference to the list
@@ -359,7 +450,7 @@ private:
 		pResourceList->Release();
 		initialized = true;
 		Logger& logger = Logger::GetInstance();
-		logger.WriteLineFormatted(LogLevel::Info, "Loaded %d train engine patches.", enginePatches.size());
+		logger.WriteLineFormatted(LogLevel::Info, "Loaded %d train engine patches.", enginePatches.size());  // TODO split by type
 		logger.Flush();
 	}
 
