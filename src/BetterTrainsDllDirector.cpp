@@ -47,13 +47,14 @@ namespace
 	struct RearPatchData {
 		const uint32_t ogTrainCar;
 		const uint32_t ogRearCarriage;
+		const uint32_t ogEngine;
 		std::optional<bool> enabled = std::nullopt;
 	};
 
-	RearPatchData freight  = { .ogTrainCar = ogFreightTrainCar, .ogRearCarriage = 0x0000421a };
-	RearPatchData commute  = { .ogTrainCar = ogCommuteTrainCar, .ogRearCarriage = 0x7efce0ef };
-	RearPatchData elTrain  = { .ogTrainCar = ogElTrainCar,      .ogRearCarriage = 0x9e6621f9 };
-	RearPatchData monorail = { .ogTrainCar = ogMonorailCar,     .ogRearCarriage = 0xd82d34a1 };
+	RearPatchData freight  = { .ogTrainCar = ogFreightTrainCar, .ogRearCarriage = 0x0000421a, .ogEngine = 0x4216 };
+	RearPatchData commute  = { .ogTrainCar = ogCommuteTrainCar, .ogRearCarriage = 0x7efce0ef, .ogEngine = 0x4215 };
+	RearPatchData elTrain  = { .ogTrainCar = ogElTrainCar,      .ogRearCarriage = 0x9e6621f9, .ogEngine = 0x422c };
+	RearPatchData monorail = { .ogTrainCar = ogMonorailCar,     .ogRearCarriage = 0xd82d34a1, .ogEngine = 0x422e };
 
 	enum class TrainCarSequenceOrder : uint8_t {
 		Repeat = 0,
@@ -68,6 +69,7 @@ namespace
 		const TrainCarSequenceOrder trainCarSequenceOrder;
 		const std::vector<cGZPersistResourceKey> desiredRearCarriageModel = {};
 		const uint32_t validNumCarsMask;
+		const uint32_t finalOccupantGroup;
 	};
 
 	namespace PropId {
@@ -417,6 +419,7 @@ private:
 				.trainCarSequenceOrder = trainCarSequenceOrder,
 				.desiredRearCarriageModel = desiredRearCarriage,
 				.validNumCarsMask = validNumCarsMask,
+				.finalOccupantGroup = exemplarData.finalOccupantGroup,
 			};
 			enginePatches.emplace(patch.engineModel, patch);
 		}
@@ -446,7 +449,25 @@ private:
 
 		initialized = true;
 		Logger& logger = Logger::GetInstance();
-		logger.WriteLineFormatted(LogLevel::Info, "Loaded %d train engine patches.", enginePatches.size());  // TODO split by type
+		logger.WriteLineFormatted(LogLevel::Info, "Loaded %d train engine patches.", enginePatches.size());
+		auto remaining = enginePatches.size();
+		for (const auto& [patch, label] : {
+				std::pair{commute, "Commute Trains"},
+				std::pair{freight, "Freight Trains"},
+				std::pair{elTrain, "El-Trains"},
+				std::pair{monorail, "Monorails"},
+			}) {
+			auto count = std::count_if(enginePatches.begin(), enginePatches.end(), [&patch](const auto& item) {
+				return item.second.finalOccupantGroup == patch.ogEngine;
+			});
+			if (count != 0) {
+				logger.WriteLineFormatted(LogLevel::Info, "- %d %s.", count, label);
+				remaining -= count;
+			}
+		}
+		if (remaining > 0) {
+			logger.WriteLineFormatted(LogLevel::Info, "- %d others.", remaining);
+		}
 		logger.Flush();
 	}
 
