@@ -20,9 +20,8 @@
 #include "SC4Vector.h"
 #include "cIGZMessage2Standard.h"
 #include "cIGZPersistResourceManager.h"
-#include "PersistResourceKeyFilterByTypeAndGroup.h"
 #include "cISC4App.h"
-#include "PropertyUtil.h"
+#include "cISC4City.h"
 #include <random>
 #include <bit>
 #include <iostream>
@@ -39,8 +38,6 @@ namespace
 {
 	constexpr uint32_t betterTrainsDllDirectorID = 0x93C829EC;
 	constexpr uint32_t kSC4MessagePostCityInit = 0x26D31EC1;
-	constexpr uint32_t exemplarTid = 0x6534284a;
-	constexpr uint32_t automataGid = 0x096E6739;
 
 	constexpr uint32_t ogCommuteTrainCar = 0x4201;
 	constexpr uint32_t ogFreightTrainCar = 0x4203;
@@ -74,7 +71,7 @@ namespace
 	};
 
 	namespace PropId {
-		constexpr uint32_t modelResourceKey = 0x09C80416;
+		// constexpr uint32_t modelResourceKey = 0x09C80416;
 		constexpr uint32_t desiredCars = 0xEC365920;
 		constexpr uint32_t trainCarSequenceOrder = 0xEC365921;
 		constexpr uint32_t desiredRearCarriage = 0xEC365922;
@@ -387,26 +384,35 @@ public:
 	}
 
 private:
-	void collectEnginePatchData(const cGZPersistResourceKey &exTgi, cISCPropertyHolder &propHolder, std::unordered_map<const cGZPersistResourceKey, EnginePatchData> &enginePatches) {
-		std::vector<cGZPersistResourceKey> engineModelKey = {}, desiredCars = {}, desiredRearCarriage = {};
-		// TODO also check occupant groups?
-		uint32_t ignored;
-		readModelIds(exTgi, propHolder, PropId::modelResourceKey, engineModelKey, ignored);
-		if (engineModelKey.empty() || engineModelKey.front().instance == 0) {
+	void collectEnginePatchData(cISC4AutomataManager::tExemplarData &exemplarData, std::unordered_map<const cGZPersistResourceKey, EnginePatchData> &enginePatches) {
+		auto* exemplar = exemplarData.resExemplar;
+		auto* propHolder = exemplar ? exemplar->AsISCPropertyHolder() : nullptr;
+		if (!propHolder) {
+			Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Failed to load exemplar for model resource key T:0x%08X G:0x%08X I:0x%08X, so it is skipped.", exemplarData.modelResourceKey.type, exemplarData.modelResourceKey.group, exemplarData.modelResourceKey.instance);
 			return;
 		}
+		auto exTgi = cGZPersistResourceKey();
+		exemplar->GetKey(exTgi);
+		auto&& engineModelKey = exemplarData.modelResourceKey;
+		if (engineModelKey.instance == 0) {
+			return;
+		}
+
+		std::vector<cGZPersistResourceKey> desiredCars = {}, desiredRearCarriage = {};
+		// TODO also check occupant groups?
 		uint32_t unusableCars = 0;
-		readModelIds(exTgi, propHolder, PropId::desiredCars, desiredCars, unusableCars);
-		readModelIds(exTgi, propHolder, PropId::desiredRearCarriage, desiredRearCarriage, ignored);
+		readModelIds(exTgi, *propHolder, PropId::desiredCars, desiredCars, unusableCars);
+		uint32_t ignored;
+		readModelIds(exTgi, *propHolder, PropId::desiredRearCarriage, desiredRearCarriage, ignored);
 		auto trainCarSequenceOrder = TrainCarSequenceOrder::Repeat;
-		readSequenceOrder(exTgi, propHolder, PropId::trainCarSequenceOrder, trainCarSequenceOrder, unusableCars);
+		readSequenceOrder(exTgi, *propHolder, PropId::trainCarSequenceOrder, trainCarSequenceOrder, unusableCars);
 		uint32_t validNumCarsMask = defaultNumCarsMask;
-		propHolder.GetProperty(PropId::validNumCarsMask, validNumCarsMask);
+		propHolder->GetProperty(PropId::validNumCarsMask, validNumCarsMask);
 
 		bool patchEnabled = !desiredCars.empty() || !desiredRearCarriage.empty() || validNumCarsMask != defaultNumCarsMask;
 		if (patchEnabled) {
 			auto patch = EnginePatchData {
-				.engineModel = engineModelKey.front(),
+				.engineModel = engineModelKey,
 				.desiredCarModels = desiredCars,
 				.trainCarSequenceOrder = trainCarSequenceOrder,
 				.desiredRearCarriageModel = desiredRearCarriage,
@@ -422,32 +428,22 @@ private:
 		if (initialized) {
 			return;
 		}
-		cIGZPersistResourceManagerPtr pResMan;
 		cISC4AppPtr pApp;
-		if (!pResMan || !pApp) {
+		if (!pApp) {
 			return;
 		}
 
 		// parse all the train engine automata exemplars to collect custom properties
-		// TODO consider using city->GetVehicleManager()->GetExemplarData()[]->resExemplar to get the correct exemplars instead of scanning over all exemplars
-		cIGZPersistResourceKeyList* pResourceList = nullptr;
-		PersistResourceKeyFilterByTypeAndGroup* filter = new PersistResourceKeyFilterByTypeAndGroup(exemplarTid, automataGid);
-		pResMan->GetAvailableResourceList(&pResourceList, filter);  // GetAvailableResourceList automatically adds a reference to the list
-
-		enginePatches.clear();
-		PropertyUtil::EnumKeysWith(*pResourceList, [this, &pResMan](const auto& exTgi) {
-			cISCResExemplar* exemplar = nullptr;
-			// GetResource automatically adds a reference to the exemplar
-			if (!pResMan->GetResource(exTgi, GZIID_cISCResExemplar, reinterpret_cast<void**>(&exemplar), 0, nullptr) || !exemplar) {
-				Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "Failed to load exemplar T:0x%08X G:0x%08X I:0x%08X, so it is skipped.", exTgi.type, exTgi.group, exTgi.instance);
-				return;
+		auto* city = pApp->GetCity();
+		auto* vehicleManager = city ? city->GetVehicleManager() : nullptr;
+		if (vehicleManager) {
+			for (auto&& exemplarData : vehicleManager->GetExemplarData()) {
+				collectEnginePatchData(exemplarData, enginePatches);
 			}
-			auto propHolder = exemplar->AsISCPropertyHolder();
-			this->collectEnginePatchData(exTgi, *propHolder, enginePatches);
-			exemplar->Release();
-		});
+		} else {
+			Logger::GetInstance().WriteLine(LogLevel::Error, "Failed to obtain vehicle manager, so cannot read automata exemplars.");
+		}
 
-		pResourceList->Release();
 		initialized = true;
 		Logger& logger = Logger::GetInstance();
 		logger.WriteLineFormatted(LogLevel::Info, "Loaded %d train engine patches.", enginePatches.size());  // TODO split by type
