@@ -23,3 +23,10 @@ automata_group.monorail_rear_carriage = TTT
    group_id = "0xd82d34a1",
    class_id = "0x4a416254",  -- cSC4TrainCar
 }
+
+automata_group.subway_rear_carriage = TTT
+{
+   _parent = automata_group.train,
+   group_id = "0x68415ab9",
+   class_id = "0x4a416254",  -- cSC4TrainCar
+}

@@ -43,6 +43,7 @@ namespace
 	constexpr uint32_t ogFreightTrainCar = 0x4203;
 	constexpr uint32_t ogElTrainCar = 0x422d;
 	constexpr uint32_t ogMonorailCar = 0x422f;
+	constexpr uint32_t ogSubwayCar = 0x4208;
 
 	struct RearPatchData {
 		const uint32_t ogTrainCar;
@@ -55,6 +56,7 @@ namespace
 	RearPatchData commute  = { .ogTrainCar = ogCommuteTrainCar, .ogRearCarriage = 0x7efce0ef, .ogEngine = 0x4215 };
 	RearPatchData elTrain  = { .ogTrainCar = ogElTrainCar,      .ogRearCarriage = 0x9e6621f9, .ogEngine = 0x422c };
 	RearPatchData monorail = { .ogTrainCar = ogMonorailCar,     .ogRearCarriage = 0xd82d34a1, .ogEngine = 0x422e };
+	RearPatchData subway   = { .ogTrainCar = ogSubwayCar,       .ogRearCarriage = 0x68415ab9, .ogEngine = 0x4217 };
 
 	enum class TrainCarSequenceOrder : uint8_t {
 		Repeat = 0,
@@ -253,6 +255,7 @@ namespace
 				case ogFreightTrainCar: rearPatch = &freight; break;
 				case ogElTrainCar:      rearPatch = &elTrain; break;
 				case ogMonorailCar:     rearPatch = &monorail; break;
+				case ogSubwayCar:       rearPatch = &subway; break;
 			}
 			if (rearPatch) {
 				if (!rearPatch->enabled.has_value()) {
@@ -455,7 +458,8 @@ private:
 				std::pair{commute, "Commute Trains"},
 				std::pair{freight, "Freight Trains"},
 				std::pair{elTrain, "El-Trains"},
-				std::pair{monorail, "Monorails"},
+				std::pair{monorail, "Monorail Trains"},
+				std::pair{subway, "Subway Trains"},
 			}) {
 			auto count = std::count_if(enginePatches.begin(), enginePatches.end(), [&patch](const auto& item) {
 				return item.second.finalOccupantGroup == patch.ogEngine;
