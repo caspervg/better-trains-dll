@@ -1,6 +1,7 @@
 /vendor/xwin
 *better-trains.dll
 *better-trains.lib
+*better-trains.dat
 *.zip
 *.tar.gz
 

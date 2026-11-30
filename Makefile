@@ -14,24 +14,27 @@
 #   git submodule update --init
 #   make
 
+SHELL := /bin/bash
+
+CLANG=clang-cl
 
 compile:
-	cd src && \
-		clang-cl -target i386-pc-windows-msvc -ferror-limit=10 -fuse-ld=lld-link \
+	$(CLANG) -target i386-pc-windows-msvc -ferror-limit=10 -fuse-ld=lld-link \
 		-Wno-inconsistent-missing-override \
 		/std:c++20 /EHsc /LD /MD \
 		/W3 \
 		/Gy /Gd /O2 /Oi \
 		/D "_WIN32" /D "NDEBUG" /D "_UNICODE" /D "UNICODE" \
 		/D "_USRDLL" /D "_WINDLL" \
-		/imsvc ../vendor/xwin/crt/include /imsvc ../vendor/xwin/sdk/include/ucrt /imsvc ../vendor/xwin/sdk/include/um /imsvc ../vendor/xwin/sdk/include/shared \
-		/I ../vendor/gzcom-dll/gzcom-dll/include \
-		/I ../vendor/wil/include \
-		/I ../vendor/sc4-dll-utilities/sc4-dll-utilities/include \
-		/o memo.better-trains.dll ./*.cpp \
-		../vendor/gzcom-dll/gzcom-dll/src/{cRZCOMDllDirector,cRZBaseString,cRZBaseUnknown,PersistResourceKeyFilterBase,PersistResourceKeyFilterByTypeAndGroup}.cpp \
-		../vendor/sc4-dll-utilities/sc4-dll-utilities/src/{FileSystem,LogDirectoryManager,Logger,Patcher,SC4VersionDetection,StringConversion,Utf8TextOFStream}.cpp \
-		/link /libpath:../vendor/xwin/crt/lib/x86 /libpath:../vendor/xwin/sdk/lib/um/x86 /libpath:../vendor/xwin/sdk/lib/ucrt/x86 \
+		/imsvc vendor/xwin/crt/include /imsvc vendor/xwin/sdk/include/ucrt /imsvc vendor/xwin/sdk/include/um /imsvc vendor/xwin/sdk/include/shared \
+		/I vendor/gzcom-dll/gzcom-dll/include \
+		/I vendor/wil/include \
+		/I vendor/sc4-dll-utilities/sc4-dll-utilities/include \
+		/o memo.better-trains.dll \
+		src/*.cpp \
+		vendor/gzcom-dll/gzcom-dll/src/{cRZCOMDllDirector,cRZBaseString,cRZBaseUnknown,PersistResourceKeyFilterBase,PersistResourceKeyFilterByTypeAndGroup}.cpp \
+		vendor/sc4-dll-utilities/sc4-dll-utilities/src/{FileSystem,LogDirectoryManager,Logger,Patcher,SC4VersionDetection,StringConversion,Utf8TextOFStream}.cpp \
+		/link /libpath:vendor/xwin/crt/lib/x86 /libpath:vendor/xwin/sdk/lib/um/x86 /libpath:vendor/xwin/sdk/lib/ucrt/x86 \
 		version.lib ole32.lib
 #
 # /GL = whole program optimization -> not supported by clang
@@ -41,5 +44,7 @@ compile:
 # /MD = use DLL runtime (related with /LD)
 # /FC = full path diagnosticts -> not supported, not needed
 
+dat:
+	dbpf-import -o memo.better-trains.dat scripts/automata_rear_train_carriage.lua
 
-.PHONY: compile
+.PHONY: compile dat
