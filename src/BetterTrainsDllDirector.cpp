@@ -32,7 +32,7 @@
 #define _EXPANDNAM(x,y) _CONCATNAM(x,y)
 #define RESERVED _EXPANDNAM(reserved,__LINE__)
 
-#define PLUGIN_VERSION_STR "0.1.1"
+#define PLUGIN_VERSION_STR "0.6.0"
 
 namespace
 {
