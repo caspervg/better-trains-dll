@@ -1,0 +1,28 @@
+diff --git a/sc4-dll-utilities/src/Logger.cpp b/sc4-dll-utilities/src/Logger.cpp
+index c8923f6..606fc3a 100644
+--- a/sc4-dll-utilities/src/Logger.cpp
++++ b/sc4-dll-utilities/src/Logger.cpp
+@@ -52,8 +52,8 @@ void Logger::SetLogLevel(LogLevel level)
+ }
+ 
+ Logger::Logger()
+-	: file(),
+-	  logLevel(LogLevel::Error)
++	: logLevel(LogLevel::Error),
++	  file()
+ {
+ }
+ 
+diff --git a/sc4-dll-utilities/src/SC4VersionDetection.cpp b/sc4-dll-utilities/src/SC4VersionDetection.cpp
+index fe134d9..4cee2f0 100644
+--- a/sc4-dll-utilities/src/SC4VersionDetection.cpp
++++ b/sc4-dll-utilities/src/SC4VersionDetection.cpp
+@@ -92,7 +92,7 @@ namespace
+ 		uint16_t wMajorVer = (qwFileVersion >> 48) & 0xFFFF;
+ 		uint16_t wMinorVer = (qwFileVersion >> 32) & 0xFFFF;
+ 		uint16_t wRevision = (qwFileVersion >> 16) & 0xFFFF;
+-		uint16_t wBuildNum = qwFileVersion & 0xFFFF;
++		// uint16_t wBuildNum = qwFileVersion & 0xFFFF;
+ 
+ 		uint16_t nGameVersion = 0;
+ 

@@ -12,6 +12,7 @@ jobs:
       xwin-path: vendor/xwin
       install-dbpf-cli: true
       build-script: |
+        git apply --directory=vendor/sc4-dll-utilities scripts/sc4-dll-utilities-clang.patch
         make CLANG=clang-cl-22 compile dat
         mkdir build-output
         cp -p memo.better-trains.dll memo.better-trains.dat README.md LICENSE.txt build-output
