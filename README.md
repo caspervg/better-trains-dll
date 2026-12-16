@@ -61,6 +61,10 @@ Add these properties to a train engine Exemplar. All of them are optional.
 
 The array properties use this format: `[Type, Group, Instance 1, Instance 2, …]`
 
+> [!Warning]
+> Each train automaton should use a unique Model Resource Key, so no two train automaton Exemplars should share the same primary S3D model.
+> The game spawns train cars by the Model Resource Key (the S3D model TGI); if it does not uniquely correspond to a single Exemplar, this can cause issues.
+
 ### Sequence order values
 
 | Value | Name | Behavior |
