@@ -223,6 +223,13 @@ namespace
 				}
 			}
 
+			if (train.desiredNumCars == 0) {
+				// For some reason, with 0 cars, the rear end of the engine glitches out (sideways) whenever it enters a new cell.
+				// As a workaround, we set length to 1 cars, with null automaton.
+				train.desiredNumCars = 1;
+				return nullptr;
+			}
+
 			// switch to non-random model key
 			int choiceCount = 0;
 			if (carIdx == train.desiredNumCars - 1 && (choiceCount = enginePatch->desiredRearCarriageModel.size()) > 0) {
