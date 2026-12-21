@@ -3,7 +3,7 @@
 #include <functional>
 
 // a hash implementation of cGZPersistResourceKey for use in std collections
-template<> struct std::hash<const cGZPersistResourceKey>
+template<> struct std::hash<cGZPersistResourceKey>
 {
 	std::size_t operator()(const cGZPersistResourceKey& key) const noexcept
 	{
@@ -17,7 +17,7 @@ template<> struct std::hash<const cGZPersistResourceKey>
 };
 
 // an equality implementation of cGZPersistResourceKey for use in std collections
-template<> struct std::equal_to<const cGZPersistResourceKey>
+template<> struct std::equal_to<cGZPersistResourceKey>
 {
 	constexpr bool operator()(const cGZPersistResourceKey& lhs, const cGZPersistResourceKey& rhs) const
 	{

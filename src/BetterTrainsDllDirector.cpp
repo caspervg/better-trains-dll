@@ -11,6 +11,7 @@
 #include "GZCLSIDDefs.h"
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "cISC4Automaton.h"
 #include "cISC4Occupant.h"
@@ -82,7 +83,7 @@ namespace
 		constexpr uint32_t validNumCarsMask = 0xEC365923;
 	}
 
-	std::unordered_map<const cGZPersistResourceKey, EnginePatchData> enginePatches = {};  // TODO frequent lookups need to be fast
+	std::unordered_map<cGZPersistResourceKey, EnginePatchData> enginePatches = {};  // TODO frequent lookups need to be fast
 
 	class cSC4TrainCar : public cISC4Automaton {};
 
@@ -415,7 +416,11 @@ public:
 	}
 
 private:
-	void collectEnginePatchData(cISC4AutomataManager::tExemplarData &exemplarData, std::unordered_map<const cGZPersistResourceKey, EnginePatchData> &enginePatches) {
+	void collectEnginePatchData(
+			cISC4AutomataManager::tExemplarData &exemplarData,
+			std::unordered_map<cGZPersistResourceKey, EnginePatchData> &enginePatches,
+			std::unordered_map<cGZPersistResourceKey, std::unordered_set<cGZPersistResourceKey>> &modelToExemplars
+		) {
 		auto* exemplar = exemplarData.resExemplar;
 		auto* propHolder = exemplar ? exemplar->AsISCPropertyHolder() : nullptr;
 		if (!propHolder) {
@@ -428,6 +433,8 @@ private:
 		if (engineModelKey.instance == 0) {
 			return;
 		}
+
+		modelToExemplars[engineModelKey].insert(exTgi);  // creates empty set first if needed
 
 		std::vector<cGZPersistResourceKey> desiredCars = {}, desiredRearCarriage = {};
 		// TODO also check occupant groups?
@@ -469,8 +476,42 @@ private:
 		auto* city = pApp->GetCity();
 		auto* vehicleManager = city ? city->GetVehicleManager() : nullptr;
 		if (vehicleManager) {
+			std::unordered_map<cGZPersistResourceKey, std::unordered_set<cGZPersistResourceKey>> modelToExemplars = {};
 			for (auto&& exemplarData : vehicleManager->GetExemplarData()) {
-				collectEnginePatchData(exemplarData, enginePatches);
+				collectEnginePatchData(exemplarData, enginePatches, modelToExemplars);
+			}
+			std::unordered_set<cGZPersistResourceKey> ambiguousModels = {};
+			for (const auto& [modelKey, exemplarIDs] : modelToExemplars) {
+				if (exemplarIDs.size() >= 2) {
+					ambiguousModels.insert(modelKey);
+				}
+			}
+			auto checkAmbiguityOfModel = [&ambiguousModels, &modelToExemplars](const cGZPersistResourceKey &modelKey) {
+				if (ambiguousModels.contains(modelKey)) {
+					Logger::GetInstance().WriteLineFormatted(LogLevel::Error,
+							"Warning: Train configuration for S3D model T:0x%08X G:0x%08X I:0x%08X will be ignored, as there exist multiple Automata Exemplars referencing it as Model Resource Key. There can only be one such Exemplar. Otherwise create separate models instead. Exemplar TGIs:",
+							modelKey.type, modelKey.group, modelKey.instance);
+					for (auto&& exTgi : modelToExemplars[modelKey]) {
+						Logger::GetInstance().WriteLineFormatted(LogLevel::Error, "    T:0x%08X G:0x%08X I:0x%08X", exTgi.type, exTgi.group, exTgi.instance);
+					}
+					return true;
+				} else {
+					return false;
+				}
+			};
+			auto checkAmbiguity = [&checkAmbiguityOfModel](const EnginePatchData &patch) {
+				if (checkAmbiguityOfModel(patch.engineModel)) return true;
+				for (auto&& key : patch.desiredCarModels) if (checkAmbiguityOfModel(key)) return true;
+				for (auto&& key : patch.desiredRearCarriageModel) if (checkAmbiguityOfModel(key)) return true;
+				return false;
+			};
+			for (auto it = enginePatches.begin(); it != enginePatches.end(); ) {
+				bool foundAmbiguity = checkAmbiguity(it->second);
+				if (foundAmbiguity) {
+					it = enginePatches.erase(it);  // ignore train configurations where the model does not correspond to a unique exemplar
+				} else {
+					++it;
+				}
 			}
 		} else {
 			Logger::GetInstance().WriteLine(LogLevel::Error, "Failed to obtain vehicle manager, so cannot read automata exemplars.");
