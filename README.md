@@ -8,7 +8,15 @@
 - The length of trains can be configured individually.
 - Supports custom rear carriages, such as a reversed engine at the end of a train.
 - Supports complex train consists with train cars appearing in a specific order.
-- The DLL is optional, so automata plugins can be designed to function with and without the DLL.
+
+**NOTE:** These features only have an effect with train automata mods that have been updated to be compatible with the DLL
+(e.g. [VDK Vol04](https://www.sc4evermore.com/index.php/downloads/download/302-bsc-vdk-train-mods-vol-04-glr-tram-mod-vol04) and [Vol06](https://www.sc4evermore.com/index.php/downloads/download/307-bsc-vdk-train-mods-vol-06-super-express-trains)).
+
+The DLL is optional, so automata plugins can be designed to function with and without the DLL.
+
+Additional features:
+
+- Fixes the long-train-car glitch of cars pointing sideways when cars were longer than 22.5 meters. Train cars can now be up to 33.5 meters long.
 
 ## System requirements
 

@@ -224,9 +224,7 @@ namespace
 			}
 
 			if (train.desiredNumCars == 0) {
-				// For some reason, with 0 cars, the rear end of the engine glitches out (sideways) whenever it enters a new cell.
-				// As a workaround, we set length to 1 cars, with null automaton.
-				train.desiredNumCars = 1;
+				// With 0 cars, this requires the 3x+2 long car patch. Otherwise, the rear end of the engine glitches out (sideways) whenever it enters a new cell, as no path history is saved.
 				return nullptr;
 			}
 
@@ -378,11 +376,32 @@ skipReuse:
 		}
 	}
 
+	// Long Train Car patch:
+	// Vanilla stores the path history of 2x `desiredNumCars` cells
+	// If a train covers more cells than that, the cars after that glitch out.
+	// The patch keeps 3x+2 instead of 2x cells, increasing the maximum size of train cars by 50%.
+	// On diagonals, that's around 33.5 meters (16m*3/√2).
+	constexpr uint32_t Train_SetPath_Inject = 0x5574f7;
+	constexpr uint32_t Train_SetPath_Return = 0x5574ff;
+	void NAKED_FUN Train_SetPath_Hook(void) {
+		__asm {
+			mov cl, byte ptr [esi + 0x2c8];  // desiredNumCars
+			lea ecx, [ecx + ecx*2 + 2];  // 3x+2 instead of 2x
+			jmp Train_SetPath_Return;
+		}
+	}
+
 	void InstallPatches() {
+		auto& logger = Logger::GetInstance();
 		Patcher::InstallHook(AddCarAtEnd_Inject, AddCarAtEnd_Hook);
+		logger.WriteLine(LogLevel::Info, "Installed the Custom Train Configurations patch.");
 		Patcher::InstallHook(InvokeCatalogItemCommand_Inject, InvokeCatalogItemCommand_Hook);
 		Patcher::InstallHook(InitiateSituationByAutomataGroup_Inject, InitiateSituationByAutomataGroup_Hook);
 		Patcher::InstallHook(CreateAutomatonForPlayerDrive_Inject, CreateAutomatonForPlayerDrive_Hook);
+		logger.WriteLine(LogLevel::Info, "Installed the Train UDI Button patch.");
+		Patcher::InstallHook(Train_SetPath_Inject, Train_SetPath_Hook);
+		logger.WriteLine(LogLevel::Info, "Installed the Long Train Car patch.");
+		logger.Flush();
 	}
 }
 
