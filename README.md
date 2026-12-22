@@ -58,7 +58,8 @@ If no rear carriage exists, the ordinary train-car Occupant Group is used.
 
 ## Train configuration properties
 
-Add these properties to a train engine Exemplar. All of them are optional.
+Add these properties to a train engine Exemplar (see [new_properties.xml](https://github.com/NAMTeam/New_Properties.xml/issues/23)).
+All of them are optional.
 
 | Property | ID | Type | Description |
 |---|:---:|:---:|---|
@@ -88,9 +89,10 @@ The array properties use this format: `[Type, Group, Instance 1, Instance 2, …
 
 Property `0xEC365923` is a 32-bit mask. Bit `n` allows a train length of `n+1`. Bit 31 represents lengths greater than or equal to 32.
 
-- Bit 0: length 1 allowed (engine only)
-- Bit 1: length 2 allowed (engine + 1 car)
-- Bit 31: length 32 or longer allowed
+- Bit 0: engine only
+- Bit 1: first car
+- Bit 2: second car
+- Bit 31: 31 or more cars
 
 The total length includes the engine. For example, a mask of:
 
