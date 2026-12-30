@@ -118,6 +118,8 @@ A signal is an effect prop (it has the property `Prop effect` `0xC98204B8`) with
 |---|:---:|:---:|---|
 | Railway Signal | `0x4E4E1DF0` | Uint32 | Sum of the flags in the next table |
 | Effects of the states | `0xC98204B8` to `0xC98204BF` | String | Effect names of states 0 to 7. All 8 are necessary |
+| Railway Signal Rule | `0x4E4E1DF1` | String | Optional. Name of the Lua function that selects the aspect, for example `uk_4_aspects`, see below |
+| Railway Signal Value | `0x4E4E1DF2` | Uint32 | Optional. A number for the Lua functions, for example a speed |
 
 | Flag | Meaning |
 |:---:|---|
@@ -127,6 +129,7 @@ A signal is an effect prop (it has the property `Prop effect` `0xC98204B8`) with
 | `0x04` | Counterflow signal: it opens only if the trains use the track next to it in both directions |
 | `0x08` | Sign, for example a speed digit: it shows the aspect of the signal at the same place |
 | `0x10` | Second signal on the same mast, and the signs of that signal |
+| `0x20` | Distant signal: it starts no section. It is yellow when a train is in the section of the next signal, and green otherwise |
 
 | State | Aspect |
 |:---:|---|
@@ -135,7 +138,52 @@ A signal is an effect prop (it has the property `Prop effect` `0xC98204B8`) with
 | `4`, `5` | Yellow, day and night |
 | `6`, `7` | Green, day and night |
 
-Place the prop at most 13 m from the middle of its track. The .log file lists the signals that found no track.
+Place the prop at most 13 m from the middle of its track. When a city loads, the .log file lists the signals that found no track.
+
+[How to make your own railway signals](docs/railway-signals.md) explains all steps for modders: effects, props, Lua rules and network tiles.
+
+### Lua rules for signals
+
+A Lua function can select the aspect, so that a mod can have the signals of another country. It needs no change of the DLL.
+Put the functions in the table `rail_signals`, in a Lua file with group `0x4A5E8EF6` (the scripts of the advisors) and an instance ID of your own.
+The number in the first line must also be your own. If two files have the same number there, the game loads only one of them.
+
+```lua
+--#-package:12345678#
+rail_signals = rail_signals or {}
+
+-- British signal with 4 aspects. The states "yellow" of this prop show the lower yellow lamp.
+rail_signals.uk_4_aspects = function(s)
+   if s.free == 0 then return "red" end
+   if s.free <= 2 then return "yellow" end
+   return "green"
+end
+
+-- The upper yellow lamp is a sign on the same mast. Its states "red" and "green" have the effect name "off", which shows nothing.
+rail_signals.uk_upper_yellow = function(s)
+   if s.free == 2 then return "yellow" end
+   return "red"
+end
+```
+
+| Field | Meaning |
+|---|---|
+| `s.free` | Number of free sections after the signal, 0 to 4. 0 = a train is in the section of this signal, or the signal found no track. 4 = 4 or more, or no other signal follows. For a distant signal: the number of the next signal |
+| `s.value` | Railway Signal Value of this prop. A sign without a value gets the value of its signal. 0 = no value |
+| `s.next_value` | Railway Signal Value of the next signal. 0 = no value |
+| `s.approach` | `true` if a train comes to this signal, and no other main signal is between them |
+
+Write only the name in the property: `uk_4_aspects`, not `rail_signals.uk_4_aspects`.
+In this example, the main prop has the flag `0x00` and the rule `uk_4_aspects`. The prop of the upper lamp has the flag `0x08` and the rule `uk_upper_yellow`.
+
+- The function returns `"red"`, `"yellow"` or `"green"`: the states 2 and 3, 4 and 5, or 6 and 7 of the prop. The effects of these states can show any lamps.
+- For more than 3 aspects, put more props at the same place. The others are signs (`0x08`), and each one can have its own rule.
+- For a distant signal on the mast of a main signal, use a sign too: `s.free == 1` means that a train is in the section of the next signal.
+- After a switch, `s.free` and `s.next_value` are those of the branch with the fewest free sections. If these are equal, `s.next_value` is the lowest value that is not 0. The DLL does not know which way a train will go.
+- `s.free` counts trains, not aspects. If a rule shows red for another reason, for example because no train comes, the signals before it do not change.
+- The DLL looks at most about 1 km (64 tiles) along the track for the next signal, and also for a train that comes.
+- The DLL calls the function only when one of the fields changes. So do not use the time or random numbers.
+- If a function has an error, the signal shows the aspect that it has without a rule. The .log file shows the first error of each rule.
 
 ## TGI considerations
 
