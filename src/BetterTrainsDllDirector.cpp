@@ -27,6 +27,7 @@
 #include <bit>
 #include <iostream>
 #include "PersistResourceKeyHash.h"
+#include "RailSignals.h"
 
 // The RESERVED macro provides names for reserved or unknown struct fields
 #define _CONCATNAM(x,y) x ## y
@@ -39,6 +40,10 @@ namespace
 {
 	constexpr uint32_t betterTrainsDllDirectorID = 0x93C829EC;
 	constexpr uint32_t kSC4MessagePostCityInit = 0x26D31EC1;
+	constexpr uint32_t kSC4MessagePreCityShutdown = 0x26D31EC2;
+	constexpr uint32_t kSC4MessageInsertOccupant = 0x99EF1142;
+	constexpr uint32_t kSC4MessageRemoveOccupant = 0x99EF1143;
+	constexpr uint32_t kSC4MessageNetworkUsableChanged = 0x89D3E9F3;
 
 	constexpr uint32_t ogCommuteTrainCar = 0x4201;
 	constexpr uint32_t ogFreightTrainCar = 0x4203;
@@ -462,6 +467,7 @@ private:
 	}
 
 	bool initialized = false;
+	RailSignals railSignals;
 
 	void initialize() {
 		if (initialized) {
@@ -549,6 +555,19 @@ public:
 		switch (msgType) {
 			case kSC4MessagePostCityInit:
 				initialize();
+				railSignals.CityLoaded(static_cast<cISC4City*>(pStandardMessage->GetVoid1()));
+				break;
+			case kSC4MessagePreCityShutdown:
+				railSignals.CityClosing();
+				break;
+			case kSC4MessageInsertOccupant:
+				railSignals.OccupantInserted(static_cast<cISC4Occupant*>(pStandardMessage->GetVoid1()));
+				break;
+			case kSC4MessageRemoveOccupant:
+				railSignals.OccupantRemoved(static_cast<cISC4Occupant*>(pStandardMessage->GetVoid1()));
+				break;
+			case kSC4MessageNetworkUsableChanged:
+				railSignals.NetworkChanged(pStandardMessage->GetIGZUnknown());
 				break;
 		}
 		return true;
@@ -560,13 +579,31 @@ public:
 			Logger::GetInstance().WriteLine(LogLevel::Error, "Failed to subscribe to the required notifications.");
 			return false;
 		}
-		std::vector<uint32_t> requiredNotifications = {kSC4MessagePostCityInit};
+		std::vector<uint32_t> requiredNotifications = {
+			kSC4MessagePostCityInit,
+			kSC4MessagePreCityShutdown,
+			kSC4MessageInsertOccupant,
+			kSC4MessageRemoveOccupant,
+			kSC4MessageNetworkUsableChanged,
+		};
 		for (auto messageID : requiredNotifications) {
 			if (!pMsgServ->AddNotification(this, messageID)) {
 				Logger::GetInstance().WriteLine(LogLevel::Error, "Failed to subscribe to the required notifications.");
 				return false;
 			}
 		}
+		cIGZFrameWork* const pFramework = RZGetFrameWork();
+		if (!railSignals.Init() || !pFramework->AddSystemService(&railSignals) || !pFramework->AddToTick(&railSignals)) {
+			Logger::GetInstance().WriteLine(LogLevel::Error, "Railway signals do not change, because the game refused the update service.");
+		}
+		return true;
+	}
+
+	bool PostAppShutdown() {
+		cIGZFrameWork* const pFramework = RZGetFrameWork();
+		pFramework->RemoveFromTick(&railSignals);
+		pFramework->RemoveSystemService(&railSignals);
+		railSignals.Shutdown();
 		return true;
 	}
 

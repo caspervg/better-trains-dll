@@ -107,6 +107,36 @@ The total length includes the engine. For example, a mask of:
 The Automata Controller dynamically populates all trains based on congestion (e.g. to length 3 to 8).
 If such a train has a non-allowed length according to the mask, the length of the train is reduced (or increased) until the length is valid.
 
+## Railway signals
+
+The DLL can control railway signals on lots. A signal is red when a train is in the section up to the next signal, yellow when the next signal is red, and green otherwise.
+This works for all trains, including the Maxis trains. All branches of a switch belong to the section.
+
+A signal is an effect prop (it has the property `Prop effect` `0xC98204B8`) with these properties:
+
+| Property | ID | Type | Description |
+|---|:---:|:---:|---|
+| Railway Signal | `0x4E4E1DF0` | Uint32 | Sum of the flags in the next table |
+| Effects of the states | `0xC98204B8` to `0xC98204BF` | String | Effect names of states 0 to 7. All 8 are necessary |
+
+| Flag | Meaning |
+|:---:|---|
+| `0x00` | The signal stands on the right of its track, seen by the driver |
+| `0x01` | The signal stands on the left of its track |
+| `0x02` | The signal hangs above its track |
+| `0x04` | Counterflow signal: it opens only if the trains use the track next to it in both directions |
+| `0x08` | Sign, for example a speed digit: it shows the aspect of the signal at the same place |
+| `0x10` | Second signal on the same mast, and the signs of that signal |
+
+| State | Aspect |
+|:---:|---|
+| `0`, `1` | Day and night without the DLL |
+| `2`, `3` | Red, day and night |
+| `4`, `5` | Yellow, day and night |
+| `6`, `7` | Green, day and night |
+
+Place the prop at most 13 m from the middle of its track. The .log file lists the signals that found no track.
+
 ## TGI considerations
 
 To facilitate installing multiple train styles side-by-side, train automata must not use the same TGIs as the Maxis trains. Instead of replacing the Maxis trains directly, use unique new TGIs and include a blocker for the original Maxis TGI. A blocker is an Automaton Exemplar with most properties removed; for example only keep:
