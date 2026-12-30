@@ -28,5 +28,6 @@ namespace GameTrack
 	std::vector<cS3DVector3> GetPoints(const Path& path);
 	// More than one at a switch, none at the end of the track.
 	std::vector<Path> GetNextPaths(cISC4City& city, const Path& path);
+	std::vector<Path> GetPreviousPaths(cISC4City& city, const Path& path);
 	std::vector<Vehicle> GetTrainVehicles(cISC4City& city);
 }

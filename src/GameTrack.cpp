@@ -118,14 +118,42 @@ namespace
 		return other;
 	}
 
-	void addPathsFrom(cISC4NetworkOccupant* piece, uint32_t edge, const cS3DVector3& start, std::vector<GameTrack::Path>& result) {
+	// adds the paths that start (or end, if not forward) at this edge and near this point
+	void addPathsAt(cISC4NetworkOccupant* piece, uint32_t edge, const cS3DVector3& point, bool forward, std::vector<GameTrack::Path>& result) {
 		forEachRailPath(piece, [&](PathNode& node) {
-			const auto& first = node.points[0];
-			const float x = first.fX - start.fX, y = first.fY - start.fY, z = first.fZ - start.fZ;
-			if (entryEdge(node.key) == edge && x * x + y * y + z * z <= maxPathGap * maxPathGap) {
+			const auto& end = forward ? *node.points.begin() : *(node.points.end() - 1);
+			const float x = end.fX - point.fX, y = end.fY - point.fY, z = end.fZ - point.fZ;
+			if ((forward ? entryEdge(node.key) : exitEdge(node.key)) == edge && x * x + y * y + z * z <= maxPathGap * maxPathGap) {
 				result.push_back({piece, node.key});
 			}
 		});
+	}
+
+	std::vector<GameTrack::Path> getConnectedPaths(cISC4City& city, const GameTrack::Path& path, bool forward) {
+		std::vector<GameTrack::Path> result;
+		const uint32_t edge = forward ? exitEdge(path.key) : entryEdge(path.key);
+		const auto points = GameTrack::GetPoints(path);
+		if (edge > 3 || points.empty()) {
+			return result;
+		}
+		uint32_t x = 0, z = 0;
+		path.piece->GetOccupiedCell(x, z);
+		if (auto* otherEnd = getOtherTunnelEnd(path.piece)) {
+			uint32_t otherX = 0, otherZ = 0;
+			otherEnd->GetOccupiedCell(otherX, otherZ);
+			const int dx = static_cast<int>(otherX) - static_cast<int>(x), dz = static_cast<int>(otherZ) - static_cast<int>(z);
+			if (dx * edgeX[edge] + dz * edgeZ[edge] > 0) {
+				// The track continues at the other end of the tunnel, where the path has the same key.
+				if (!GameTrack::GetPoints({otherEnd, path.key}).empty()) {
+					result.push_back({otherEnd, path.key});
+				}
+				return result;
+			}
+		}
+		for (auto* tile = getTileInfo(city, static_cast<int>(x) + edgeX[edge], static_cast<int>(z) + edgeZ[edge]); tile; tile = tile->next) {
+			addPathsAt(tile->piece, (edge + 2) & 3, forward ? points.back() : points.front(), forward, result);
+		}
+		return result;
 	}
 }
 
@@ -159,31 +187,11 @@ namespace GameTrack
 	}
 
 	std::vector<Path> GetNextPaths(cISC4City& city, const Path& path) {
-		std::vector<Path> result;
-		const uint32_t exit = exitEdge(path.key);
-		const auto points = GetPoints(path);
-		if (exit > 3 || points.empty()) {
-			return result;
-		}
-		const uint32_t entry = (exit + 2) & 3;
-		uint32_t x = 0, z = 0;
-		path.piece->GetOccupiedCell(x, z);
-		if (auto* otherEnd = getOtherTunnelEnd(path.piece)) {
-			uint32_t otherX = 0, otherZ = 0;
-			otherEnd->GetOccupiedCell(otherX, otherZ);
-			const int dx = static_cast<int>(otherX) - static_cast<int>(x), dz = static_cast<int>(otherZ) - static_cast<int>(z);
-			if (dx * edgeX[exit] + dz * edgeZ[exit] > 0) {
-				// The track continues at the other end of the tunnel, where the path has the same key.
-				if (!GetPoints({otherEnd, path.key}).empty()) {
-					result.push_back({otherEnd, path.key});
-				}
-				return result;
-			}
-		}
-		for (auto* tile = getTileInfo(city, static_cast<int>(x) + edgeX[exit], static_cast<int>(z) + edgeZ[exit]); tile; tile = tile->next) {
-			addPathsFrom(tile->piece, entry, points.back(), result);
-		}
-		return result;
+		return getConnectedPaths(city, path, true);
+	}
+
+	std::vector<Path> GetPreviousPaths(cISC4City& city, const Path& path) {
+		return getConnectedPaths(city, path, false);
 	}
 
 	std::vector<Vehicle> GetTrainVehicles(cISC4City& city) {
