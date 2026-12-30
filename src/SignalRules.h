@@ -17,7 +17,7 @@ namespace SignalRules
 		bool operator==(const Input&) const = default;
 	};
 
-	// The result is 0 to 2 for red, yellow and green. It is empty if the rule failed, and the log file says why.
-	std::optional<int> Call(cISC4City& city, const std::string& name, const Input& input);
+	// The result is a picture of the prop: 1 to maxPicture, or 0 for no lamps. It is empty if the rule failed, and the log file says why.
+	std::optional<int> Call(cISC4City& city, const std::string& name, const Input& input, int maxPicture);
 	void ForgetLoggedErrors();
 }

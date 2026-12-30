@@ -10,6 +10,7 @@
 namespace
 {
 	constexpr const char* tableName = "rail_signals";
+	constexpr int mostPictures = 7;  // the game has no more states for a prop
 
 	std::set<std::string> sLoggedRules;
 
@@ -27,21 +28,32 @@ namespace
 		lua.RawSet(-3);
 	}
 
-	std::optional<int> toAspect(cIGZLua5Thread& lua) {
+	std::optional<int> toPicture(cIGZLua5Thread& lua) {
+		if (lua.Type(-1) == cIGZLua5Thread::LuaTypeNumber) {
+			const double number = lua.ToNumber(-1);
+			for (int picture = 1; picture <= mostPictures; picture++) {
+				if (number == picture) {
+					return picture;
+				}
+			}
+			return std::nullopt;
+		}
 		const char* text = lua.Type(-1) == cIGZLua5Thread::LuaTypeString ? lua.ToString(-1) : nullptr;
 		const std::string result = text ? text : "";
-		if (result == "red") {
+		if (result == "off") {
 			return 0;
-		} else if (result == "yellow") {
+		} else if (result == "red") {
 			return 1;
-		} else if (result == "green") {
+		} else if (result == "yellow") {
 			return 2;
+		} else if (result == "green") {
+			return 3;
 		}
 		return std::nullopt;
 	}
 
 	// Leaves values on the stack.
-	std::optional<int> callRule(cIGZLua5Thread& lua, const std::string& name, const SignalRules::Input& input, std::string& error) {
+	std::optional<int> callRule(cIGZLua5Thread& lua, const std::string& name, const SignalRules::Input& input, int maxPicture, std::string& error) {
 		lua.GetGlobal(tableName);
 		if (lua.Type(-1) != cIGZLua5Thread::LuaTypeTable) {
 			error = "no package has this rule";
@@ -66,28 +78,31 @@ namespace
 			error = error.substr(0, error.find('\n'));  // the call stack follows
 			return std::nullopt;
 		}
-		const auto aspect = toAspect(lua);
-		if (!aspect) {
-			error = "it must return \"red\", \"yellow\" or \"green\"";
+		const auto picture = toPicture(lua);
+		if (!picture) {
+			error = "it must return \"off\", \"red\", \"yellow\", \"green\" or a whole number from 1 to 7";
+		} else if (*picture > maxPicture) {
+			error = "it returned " + std::to_string(*picture) + ", but this prop has effects only for 1 to " + std::to_string(maxPicture);
+			return std::nullopt;
 		}
-		return aspect;
+		return picture;
 	}
 }
 
-std::optional<int> SignalRules::Call(cISC4City& city, const std::string& name, const Input& input) {
+std::optional<int> SignalRules::Call(cISC4City& city, const std::string& name, const Input& input, int maxPicture) {
 	std::string error = "the scripts of the city are not available";
-	std::optional<int> aspect;
+	std::optional<int> picture;
 	if (auto* lua = getLua(city)) {
 		const int top = lua->GetTop();
-		aspect = callRule(*lua, name, input, error);
+		picture = callRule(*lua, name, input, maxPicture, error);
 		lua->SetTop(top);
 	}
-	if (!aspect && sLoggedRules.insert(name).second) {
+	if (!picture && sLoggedRules.insert(name).second) {
 		auto& logger = Logger::GetInstance();
-		logger.WriteLineFormatted(LogLevel::Error, "Railway signals with the rule \"%s\" show the standard aspects, because the rule failed: %s", name.c_str(), error.c_str());
+		logger.WriteLineFormatted(LogLevel::Error, "A railway signal shows its standard aspect, because its rule \"%s\" failed: %s", name.c_str(), error.c_str());
 		logger.Flush();
 	}
-	return aspect;
+	return picture;
 }
 
 void SignalRules::ForgetLoggedErrors() {

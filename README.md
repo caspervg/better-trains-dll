@@ -117,7 +117,7 @@ A signal is an effect prop (it has the property `Prop effect` `0xC98204B8`) with
 | Property | ID | Type | Description |
 |---|:---:|:---:|---|
 | Railway Signal | `0x4E4E1DF0` | Uint32 | Sum of the flags in the next table |
-| Effects of the states | `0xC98204B8` to `0xC98204BF` | String | Effect names of states 0 to 7. All 8 are necessary |
+| Effects of the states | `0xC98204B8` to `0xC98204C7` | String | Effect names of states 0 to 15. The first 8 are necessary. The others are for pictures 4 to 7, which only a Lua rule can select. A sign without a rule needs them too if its signal shows these pictures |
 | Railway Signal Rule | `0x4E4E1DF1` | String | Optional. Name of the Lua function that selects the aspect, for example `uk_4_aspects`, see below |
 | Railway Signal Value | `0x4E4E1DF2` | Uint32 | Optional. A number for the Lua functions, for example a speed |
 
@@ -137,6 +137,7 @@ A signal is an effect prop (it has the property `Prop effect` `0xC98204B8`) with
 | `2`, `3` | Red, day and night |
 | `4`, `5` | Yellow, day and night |
 | `6`, `7` | Green, day and night |
+| `8` to `15` | Pictures 4 to 7 of a Lua rule, each day and night |
 
 Place the prop at most 13 m from the middle of its track. When a city loads, the .log file lists the signals that found no track.
 
@@ -152,17 +153,12 @@ The number in the first line must also be your own. If two files have the same n
 --#-package:12345678#
 rail_signals = rail_signals or {}
 
--- British signal with 4 aspects. The states "yellow" of this prop show the lower yellow lamp.
+-- British signal with 4 aspects. Picture 4 = two yellow lamps
 rail_signals.uk_4_aspects = function(s)
    if s.free == 0 then return "red" end
-   if s.free <= 2 then return "yellow" end
+   if s.free == 1 then return "yellow" end
+   if s.free == 2 then return 4 end
    return "green"
-end
-
--- The upper yellow lamp is a sign on the same mast. Its states "red" and "green" have the effect name "off", which shows nothing.
-rail_signals.uk_upper_yellow = function(s)
-   if s.free == 2 then return "yellow" end
-   return "red"
 end
 ```
 
@@ -174,16 +170,16 @@ end
 | `s.approach` | `true` if a train comes to this signal, and no other main signal is between them |
 
 Write only the name in the property: `uk_4_aspects`, not `rail_signals.uk_4_aspects`.
-In this example, the main prop has the flag `0x00` and the rule `uk_4_aspects`. The prop of the upper lamp has the flag `0x08` and the rule `uk_upper_yellow`.
+In this example, the prop has 10 effect properties. The last two (`0xC98204C0` and `0xC98204C1`) show two yellow lamps.
 
-- The function returns `"red"`, `"yellow"` or `"green"`: the states 2 and 3, 4 and 5, or 6 and 7 of the prop. The effects of these states can show any lamps.
-- For more than 3 aspects, put more props at the same place. The others are signs (`0x08`), and each one can have its own rule.
+- The function returns the number of a picture, 1 to 7. Picture n has the states 2n (day) and 2n + 1 (night). `"red"`, `"yellow"` and `"green"` are other names for 1, 2 and 3. `"off"` shows no lamps.
+- The effects of a picture can show any lamps. A sign (`0x08`) at the same place can have its own rule.
 - For a distant signal on the mast of a main signal, use a sign too: `s.free == 1` means that a train is in the section of the next signal.
 - After a switch, `s.free` and `s.next_value` are those of the branch with the fewest free sections. If these are equal, `s.next_value` is the lowest value that is not 0. The DLL does not know which way a train will go.
 - `s.free` counts trains, not aspects. If a rule shows red for another reason, for example because no train comes, the signals before it do not change.
 - The DLL looks at most about 1 km (64 tiles) along the track for the next signal, and also for a train that comes.
 - The DLL calls the function only when one of the fields changes. So do not use the time or random numbers.
-- If a function has an error, the signal shows the aspect that it has without a rule. The .log file shows the first error of each rule.
+- If a function has an error, or returns a picture that the prop does not have, the signal shows the aspect that it has without a rule. A sign then shows the picture of its signal. The .log file shows the first error of each rule.
 
 ## TGI considerations
 

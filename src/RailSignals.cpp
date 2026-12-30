@@ -32,11 +32,14 @@ namespace
 		constexpr uint32_t railSignal = 0x4E4E1DF0;  // marks a signal prop, see SignalFlags
 		constexpr uint32_t rule = 0x4E4E1DF1;  // name of a Lua function
 		constexpr uint32_t value = 0x4E4E1DF2;  // only for the rules
-		constexpr uint32_t lastSignalState = 0xC98204BF;  // effect of state 7
+		constexpr uint32_t firstEffect = 0xC98204B8;  // effect of state 0
 	}
 
 	// The effect of state n is property 0xC98204B8 + n. States 0 and 1 (day and night) belong to the game and work without the DLL.
-	constexpr uint32_t firstSignalState = 2;
+	// Picture n of a signal has the states 2 * n (day) and 2 * n + 1 (night).
+	constexpr uint32_t maxStates = 16;  // the game reads no more
+	constexpr uint32_t minStates = 8;  // the standard aspects need these
+	constexpr uint32_t offState = maxStates;  // has no effect, so the game shows no lamps
 
 	enum SignalFlags : uint32_t {
 		PlaceMask = 0x3,  // where the signal stands, seen by the driver
@@ -49,7 +52,8 @@ namespace
 		Distant = 0x20,  // shows in advance what the next signal shows, and starts no section
 	};
 
-	enum Aspect : uint8_t { Red = 0, Yellow = 1, Green = 2 };
+	// Pictures of a signal. A rule can also select higher numbers, up to Signal::maxPicture.
+	enum Picture : int { Off = 0, Red = 1, Yellow = 2, Green = 3 };
 
 	constexpr uint64_t updateInterval = 100;  // ms. A fast train needs about 100 ms for one tile
 	constexpr float maxSideDistance = 13.0f;
@@ -82,14 +86,15 @@ namespace
 		uint32_t flags;
 		std::string rule;
 		uint32_t value = 0;
+		int maxPicture = Green;
 		bool shown = false;
 		bool foundTrack = false;
 		Foot foot = {};  // place on the track
 		bool occupied = false;
 		SignalRules::Input input = {};
 		std::optional<SignalRules::Input> ruleInput = {};  // of the last call
-		std::optional<int> ruleAspect = {};
-		Aspect aspect = Red;
+		std::optional<int> rulePicture = {};
+		int picture = Red;
 		std::vector<size_t> nextSignals = {};
 	};
 
@@ -476,25 +481,25 @@ namespace
 		return nearest ? nearest->value : 0;
 	}
 
-	Aspect standardAspect(const Signal& signal) {
+	int standardPicture(const Signal& signal) {
 		if (signal.flags & Distant) {
 			return signal.input.free == 0 ? Yellow : Green;
 		}
-		return static_cast<Aspect>(std::min<int>(signal.input.free, Green));
+		return std::min(Red + signal.input.free, static_cast<int>(Green));
 	}
 
-	Aspect aspectOf(Signal& signal, Aspect standard) {
+	int pictureOf(Signal& signal, int standard) {
 		if (signal.rule.empty()) {
 			return standard;
 		}
 		if (signal.ruleInput != signal.input) {
 			signal.ruleInput = signal.input;
-			signal.ruleAspect = SignalRules::Call(*sCity, signal.rule, signal.input);
+			signal.rulePicture = SignalRules::Call(*sCity, signal.rule, signal.input, signal.maxPicture);
 		}
-		return signal.ruleAspect ? static_cast<Aspect>(*signal.ruleAspect) : standard;
+		return signal.rulePicture.value_or(standard);
 	}
 
-	void updateAspects() {
+	void updatePictures() {
 		for (auto& signal : sSignals) {
 			signal.occupied = false;
 			signal.input.approach = false;
@@ -512,21 +517,21 @@ namespace
 			if (!(signal.flags & Sign)) {
 				signal.input.value = signal.value;
 				signal.input.nextValue = nextValueOf(signal);
-				signal.aspect = aspectOf(signal, standardAspect(signal));
+				signal.picture = pictureOf(signal, standardPicture(signal));
 			}
 		}
 		for (auto& sign : sSignals) {
 			if (sign.flags & Sign) {
 				const auto it = std::find_if(sSignals.begin(), sSignals.end(), [&](const Signal& signal) { return !(signal.flags & Sign) && isSamePlace(sign, signal); });
 				if (it == sSignals.end()) {
-					sign.aspect = Red;
+					sign.picture = Red;
 					continue;
 				}
 				sign.input = it->input;
 				if (sign.value != 0) {
 					sign.input.value = sign.value;
 				}
-				sign.aspect = aspectOf(sign, it->aspect);
+				sign.picture = pictureOf(sign, it->picture);
 			}
 		}
 	}
@@ -536,7 +541,7 @@ namespace
 		return lightingManager && lightingManager->IsNight();
 	}
 
-	void showAspect(Signal& signal, uint32_t state) {
+	void showPicture(Signal& signal, uint32_t state) {
 		// The game shuts a removed prop down before its message arrives here.
 		if ((signal.shown && signal.prop->GetState() == state) || !signal.occupant->IsInitialized()) {
 			return;
@@ -561,7 +566,14 @@ namespace
 		}
 		auto* properties = occupant->AsPropertyHolder();
 		uint32_t flags = 0;
-		if (!properties || !properties->GetProperty(PropId::railSignal, flags) || !properties->HasProperty(PropId::lastSignalState)) {
+		if (!properties || !properties->GetProperty(PropId::railSignal, flags)) {
+			return;
+		}
+		uint32_t states = 0;  // as the game counts them, up to the first one that is missing
+		while (states < maxStates && properties->HasProperty(PropId::firstEffect + states)) {
+			states++;
+		}
+		if (states < minStates) {
 			return;
 		}
 		if (std::any_of(sSignals.begin(), sSignals.end(), [occupant](const Signal& signal) { return signal.occupant == occupant; })) {
@@ -577,7 +589,7 @@ namespace
 		properties->GetProperty(PropId::value, value);
 		cS3DVector3 position;
 		occupant->GetPosition(&position);
-		sSignals.push_back({.prop = prop, .occupant = occupant, .position = position, .orientation = prop->GetOrientation(), .flags = flags, .rule = rule.ToChar(), .value = value});
+		sSignals.push_back({.prop = prop, .occupant = occupant, .position = position, .orientation = prop->GetOrientation(), .flags = flags, .rule = rule.ToChar(), .value = value, .maxPicture = static_cast<int>(states / 2) - 1});
 		sTrackChanged = true;
 	}
 
@@ -630,7 +642,7 @@ bool RailSignals::OnTick(uint32_t) {
 			sTrackChanged = false;
 			findSections();
 		}
-		updateAspects();
+		updatePictures();
 	}
 	if (isFirstTick && !sSignals.empty()) {
 		logSignals();
@@ -638,7 +650,7 @@ bool RailSignals::OnTick(uint32_t) {
 	// At dusk and dawn, the game sets states 0 and 1. So compare the state on each tick.
 	const uint32_t night = isNight() ? 1 : 0;
 	for (auto& signal : sSignals) {
-		showAspect(signal, firstSignalState + 2 * signal.aspect + night);
+		showPicture(signal, signal.picture == Off ? offState : 2 * signal.picture + night);
 	}
 	return true;
 }

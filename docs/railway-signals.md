@@ -9,12 +9,12 @@ This guide explains how to make a signal set for another country. You need no ch
 | Dark signal | The mast and the panel, with all lamps off | Normal prop with a model |
 | Lamps | One effect for each picture that the signal can show | EffDir, compiled from an `.fx` file |
 | Lamp prop | A prop without a model. It names the effects and has the properties for the DLL | Exemplar |
-| Rule | Optional. Selects the picture: red, yellow or green | Lua |
+| Rule | Optional. Selects the picture | Lua |
 | Place | Puts the dark signal and the lamp prop beside the track | Lot, or T21 exemplar of a network tile |
 
 The DLL finds the track beside each lamp prop, follows it to the next signal and looks for trains. Then it sets the state of the prop. The state selects the effect.
 
-The names red, yellow and green are only the names of three pictures. The effects decide which lamps the player sees.
+A signal has 3 to 7 pictures, and it can be off. The names red, yellow and green are only other names for the pictures 1, 2 and 3. The effects decide which lamps the player sees.
 
 Without the DLL, the game shows only states 0 and 1.
 
@@ -22,17 +22,18 @@ Without the DLL, the game shows only states 0 and 1.
 
 Write a table of all pictures of your signal, and what each one tells the driver.
 
-- One prop has 3 pictures. If you need more, put a second prop at the same place, as a sign (flag `0x08`). Each prop can have its own rule.
-- Give the pictures the names that also make sense without a rule: red for a train in the section, yellow for a train in the section after it, green for free track. If a rule fails, the signal shows these.
+- One prop has at most 7 pictures. A signal shows pictures 4 to 7 only if its rule returns them. A sign without a rule shows the same picture as its signal, so it needs the effects of these pictures too.
+- Use pictures 1 to 3 so that they also make sense without a rule: 1 (red) for a train in the section, 2 (yellow) for a train in the section after it, 3 (green) for free track. If a rule fails, the signal shows these.
+- For parts that change separately, for example a speed digit, use a second prop at the same place, as a sign (flag `0x08`). Each prop can have its own rule.
 
 British signal with 4 aspects:
 
-| Free sections | Picture | Main prop | Upper lamp prop (sign) |
-|:---:|---|---|---|
-| 0 | red | red | nothing |
-| 1 | one yellow | yellow | nothing |
-| 2 | two yellow | yellow | yellow |
-| 3 or more | green | green | nothing |
+| Free sections | Lamps | Picture |
+|:---:|---|---|
+| 0 | red | 1 or `"red"` |
+| 1 | one yellow | 2 or `"yellow"` |
+| 2 | two yellow | 4 |
+| 3 or more | green | 3 or `"green"` |
 
 ## Step 2: Make the dark signal
 
@@ -111,6 +112,12 @@ create ukPicture "main_red red -0.106 4.808 0"
 create ukPicture "main_yellow yellow -0.106 4.507 0"
 create ukPicture "main_green green -0.106 5.103 0"
 create ukPicture "upper_yellow yellow -0.095 5.103 -0.549"
+
+# Two yellow lamps
+effect uk_main_two_yellow -noAutoStop -priority 3
+    visualEffect uk_main_yellow
+    visualEffect uk_upper_yellow
+end
 ```
 
 - **Place:** x is negative, because the front looks towards -x. y is the height. z is positive to the right of the driver.
@@ -156,28 +163,32 @@ Make an exemplar with type `0x6534284A`, group `0xC977C536` and your own instanc
 | `0x6A959E71` Requires Power to Appear | Bool | true |
 | `0xA977A86B` Prop occupant class ID | Uint32 | `0x2977AA49` |
 | `0xE9822D62` BuildingNoModelProperty | Uint32 | 0 |
-| `0xC98204B8` to `0xC98204BF` | String | the 8 effect names, see below |
+| `0xC98204B8` to `0xC98204BF` | String | the first 8 effect names, see below |
+| `0xC98204C0` to `0xC98204C7` | String | optional, the effect names of pictures 4 to 7 |
 | `0x4E4E1DF0` Railway Signal | Uint32 | the flags, see below |
 | `0x4E4E1DF1` Railway Signal Rule | String | optional, the name of the Lua function |
 | `0x4E4E1DF2` Railway Signal Value | Uint32 | optional, a number for the Lua functions |
 
 With `0x6A959E71` = true, a prop on a lot shows only if the lot has power.
 
-### The 8 states
+### The states
 
-| Property | State | When | British main prop | British upper lamp |
-|---|:---:|---|---|---|
-| `0xC98204B8` | 0 | without the DLL, day | `off` | `off` |
-| `0xC98204B9` | 1 | without the DLL, night | `off` | `off` |
-| `0xC98204BA` | 2 | red, day | `uk_main_red` | `off` |
-| `0xC98204BB` | 3 | red, night | `uk_main_red` | `off` |
-| `0xC98204BC` | 4 | yellow, day | `uk_main_yellow` | `uk_upper_yellow` |
-| `0xC98204BD` | 5 | yellow, night | `uk_main_yellow` | `uk_upper_yellow` |
-| `0xC98204BE` | 6 | green, day | `uk_main_green` | `off` |
-| `0xC98204BF` | 7 | green, night | `uk_main_green` | `off` |
+The state selects the effect: state n has the property `0xC98204B8` + n. Each picture has two states, one for day and one for night.
 
-- All 8 properties are necessary. The DLL checks only the last one, `0xC98204BF`. If it is missing, the DLL ignores the prop and writes nothing in the log.
-- `off` is a name that no effect has. The game then shows nothing.
+| Properties | States | Picture | British signal |
+|---|:---:|---|---|
+| `0xC98204B8`, `0xC98204B9` | 0, 1 | without the DLL | `off` |
+| `0xC98204BA`, `0xC98204BB` | 2, 3 | 1 or `"red"` | `uk_main_red` |
+| `0xC98204BC`, `0xC98204BD` | 4, 5 | 2 or `"yellow"` | `uk_main_yellow` |
+| `0xC98204BE`, `0xC98204BF` | 6, 7 | 3 or `"green"` | `uk_main_green` |
+| `0xC98204C0`, `0xC98204C1` | 8, 9 | 4 | `uk_main_two_yellow` |
+| `0xC98204C2`, `0xC98204C3` | 10, 11 | 5 | - |
+| `0xC98204C4`, `0xC98204C5` | 12, 13 | 6 | - |
+| `0xC98204C6`, `0xC98204C7` | 14, 15 | 7 | - |
+
+- The first 8 properties are necessary. If one is missing, the DLL ignores the prop and writes nothing in the log.
+- Leave no gap. The game stops counting at the first property that is missing, so all pictures after it do not work.
+- The effect name `off` shows nothing. The game knows this word.
 - Use different effects for day and night if you want a larger glow at night.
 - If the signal must also show something without the DLL, put the red effect in states 0 and 1.
 
@@ -215,16 +226,12 @@ Put the functions in a Lua file with type `0xCA63E2A3`, group `0x4A5E8EF6` and y
 --#-package:12345678#
 rail_signals = rail_signals or {}
 
+-- British signal with 4 aspects. Picture 4 = two yellow lamps
 rail_signals.uk_4_aspects = function(s)
    if s.free == 0 then return "red" end
-   if s.free <= 2 then return "yellow" end
+   if s.free == 1 then return "yellow" end
+   if s.free == 2 then return 4 end
    return "green"
-end
-
--- The upper yellow lamp, a sign on the same mast
-rail_signals.uk_upper_yellow = function(s)
-   if s.free == 2 then return "yellow" end
-   return "red"
 end
 ```
 
@@ -244,13 +251,19 @@ end
 
 ### What the function returns
 
-`"red"`, `"yellow"` or `"green"`, as text. Anything else is an error.
+| Value | What the signal shows |
+|---|---|
+| `1` to `7` | The picture with this number. The prop must have the effects of this picture |
+| `"red"`, `"yellow"`, `"green"` | Pictures 1, 2 and 3 |
+| `"off"` | No lamps. It needs no effect |
+
+Anything else is an error. A sign without a rule shows the picture with the same number as its signal. If the sign does not have this picture, it shows nothing.
 
 ### What the DLL does
 
 - It calls the function only when one of the fields changes. So do not use the time or random numbers.
 - It checks the trains 10 times each second, also during pause.
-- If the function has an error, the signal shows its standard aspect. The log file shows the first error of each rule.
+- If the function has an error, or returns a picture that the prop does not have, the signal shows its standard aspect. A sign shows the picture of its signal. The log file shows the first error of each rule.
 - A section starts at a main signal and ends at the next one, or after about 1 km (64 tiles).
 - All branches of a switch belong to the section. `s.free` and `s.next_value` come from the branch with the fewest free sections. If these are equal, `s.next_value` is the lowest value that is not 0.
 
@@ -263,22 +276,22 @@ local function is_slow(speed)
    return speed > 0 and speed <= 60
 end
 
--- Main signal: red = Hp 0, yellow = Hp 2 (green and yellow lamp), green = Hp 1
+-- Main signal: 1 = Hp 0 (red), 2 = Hp 2 (green and yellow lamp), 3 = Hp 1 (green)
 rail_signals.de_main = function(s)
-   if s.free == 0 then return "red" end
-   if is_slow(s.value) then return "yellow" end
-   return "green"
+   if s.free == 0 then return 1 end
+   if is_slow(s.value) then return 2 end
+   return 3
 end
 
--- Distant signal, flag 0x20: yellow = Vr 0 (two yellow lamps), red = Vr 2 (yellow and green), green = Vr 1 (two green)
+-- Distant signal, flag 0x20: 1 = Vr 2 (yellow and green), 2 = Vr 0 (two yellow lamps), 3 = Vr 1 (two green lamps)
 rail_signals.de_distant = function(s)
-   if s.free == 0 then return "yellow" end
-   if is_slow(s.next_value) then return "red" end
-   return "green"
+   if s.free == 0 then return 2 end
+   if is_slow(s.next_value) then return 1 end
+   return 3
 end
 ```
 
-The states "red" of this distant signal show Vr 2. So Vr 0 stays in the states "yellow", which a distant signal also shows without a rule.
+Here Vr 0 is picture 2 (yellow), because a distant signal also shows this picture without a rule.
 
 A signal that stays red until a train comes:
 
@@ -295,23 +308,16 @@ A distant signal on the mast of a main signal is a sign (`0x08`), because the ma
 - 0 = the main signal is red. A German distant signal is then dark.
 - 1 = a train is in the section of the next signal: Vr 0.
 
-This signal has 4 pictures: dark, Vr 0, Vr 1 and Vr 2. So use two signs, one for each lamp of the distant signal. Use the effects `off`, yellow lamp and green lamp for the states red, yellow and green:
+Use the same pictures as for `de_distant`:
 
 ```lua
-rail_signals.de_distant_upper = function(s)
-   if s.free == 0 then return "red" end
-   if s.free == 1 then return "yellow" end
-   return "green"
-end
-
-rail_signals.de_distant_lower = function(s)
-   if s.free == 0 then return "red" end
-   if s.free == 1 or is_slow(s.next_value) then return "yellow" end
-   return "green"
+rail_signals.de_distant_on_main = function(s)
+   if s.free == 0 then return "off" end
+   if s.free == 1 then return 2 end
+   if is_slow(s.next_value) then return 1 end
+   return 3
 end
 ```
-
-In Vr 2, the upper lamp is green and the lower lamp is yellow.
 
 ## Step 6: Place the signal
 
@@ -447,9 +453,11 @@ The DLL lists the signals without a track only when a city loads. The list does 
 | What you see | Cause | What to do |
 |---|---|---|
 | No lamps at all | The game does not find the effect | Compare the names in the prop with the names in the `.fx` file |
-| No lamps at all, and the names are correct | The DLL does not run, or it ignores the prop | Check that the game wrote a new log file. Check that the prop has `0x4E4E1DF0` (also if the value is 0) and `0xC98204BF` |
+| No lamps at all, and the names are correct | The DLL does not run, or it ignores the prop | Check that the game wrote a new log file. Check that the prop has `0x4E4E1DF0` (also if the value is 0) and all 8 properties from `0xC98204B8` to `0xC98204BF` |
+| A sign without a rule is dark when its signal shows picture 4 to 7 | The sign does not have this picture. The log does not show this | Add both properties of the picture to the sign, and leave no gap. Or give the sign its own rule |
 | No lamps on a lot | The lot has no power | Connect the lot to power |
-| The lamps are dark in one picture only | The property of that state is missing, or its effect name is wrong | Correct that property |
+| The lamps are dark in one picture only | The effect name of that state is wrong | Correct that property |
+| "it returned 5, but this prop has effects only for 1 to 4" in the log | The prop does not have this picture, or a property before it is missing | Add both properties of the picture, and leave no gap |
 | The signal is always red. A distant signal without a rule is always yellow | It found no track, or the trains drive the other way | Save the city, load it again and look in the log. Check the orientation, the side flag, the distance and the height |
 | A counterflow signal is always red | The trains use its track in one direction only | This is correct |
 | A sign never changes | It does not find its signal | Use the same place, orientation and `0x10` flag |
